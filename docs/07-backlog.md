@@ -31,7 +31,7 @@ The build, in order. Each milestone ends with something that runs and a check th
 
 **Done when:** unit tests for signing (spec examples), IDs and address checks pass.
 
-_Status: code done and checked by hand against the Standard Webhooks spec vector, Python-computed UUIDv5 values and the SSRF range edges. The unit test files are still to be written (only when asked)._
+_Status: done. 162 unit tests in `common` pass, including the Standard Webhooks spec vector, pinned UUIDv5 values and both edges of every blocked address range._
 
 ## M2 — Management API (M)
 

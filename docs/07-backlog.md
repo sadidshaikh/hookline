@@ -1,0 +1,118 @@
+# 07 — Build backlog
+
+| | |
+|---|---|
+| Status | Accepted |
+| Author | Sadid Shaikh |
+| Date | 2026-12-20 |
+
+The build, in order. Each milestone ends with something that runs and a check that proves it. Don't start a milestone until the previous one's check passes. Size: **S** ≈ an evening, **M** ≈ a day, **L** ≈ a weekend.
+
+**Who writes what.** Boilerplate, config, infrastructure files and mock services can be scaffolded with help. The parts marked ★ are the core of the project: write them yourself, or review every line, because interviewers will ask about exactly these.
+
+## M0 — Repository and infrastructure (M)
+
+- [ ] `git init`; `.gitignore`; commit `docs/`
+- [ ] Gradle multi-module (Kotlin DSL): `common`, `api`, `worker`, `mock-receiver`; Java 25; Spring Boot 4.x
+- [ ] `deploy/compose/`: Kafka (3 brokers, KRaft) plus a 1-broker dev profile, Postgres, Redis, kafka-ui, Prometheus, Grafana
+- [ ] Topic creation script with the partitions and settings from 02 and 04-LLD §4.1
+- [ ] Flyway `V1__baseline.sql` from 04-data-model
+- [ ] GitHub Actions: build and test on every push
+- [ ] `CLAUDE.md` (project rules for coding sessions), `README.md` stub, empty `BENCHMARKS.md`
+
+**Done when:** `docker compose up` starts everything and `./gradlew build` passes in CI.
+
+## M1 — Shared code: `common` (M)
+
+- [ ] Message records (`EventMessage`, `DeliveryMessage`, `AttemptMessage`) with JSON serde
+- [ ] `Ids` (UUIDv7, name-based IDs)
+- [ ] `WebhookSigner`, `WebhookVerifier` (constant-time compare)
+- [ ] ★ `AddressPolicy`, `UrlValidator` (SSRF ranges)
+
+**Done when:** unit tests for signing (spec examples), IDs and address checks pass.
+
+## M2 — Management API (M)
+
+- [ ] Tenant seed script (API key → SHA-256 hash)
+- [ ] `ApiKeyFilter` + tenant cache; problem+json errors; cursor pagination
+- [ ] Applications: create, get, list
+- [ ] Endpoints: create (SSRF check, secret generated and shown once), get, list, update, delete
+
+**Done when:** you can create an app and an endpoint with curl, and cross-tenant calls return 404.
+
+## M3 — Ingest (M)
+
+- [ ] Validation (event type pattern, 64 KB limit)
+- [ ] ★ `IdempotencyService` (pending → done, compare-and-delete on failure, key-derived event ID)
+- [ ] `EventPublisher` with durable producer settings; 202 / 200 / 409 / 422 / 503
+
+**Done when:** every idempotency case in 06 §1 passes, including "Kafka down → 503 and key removed".
+
+## M4 — Fan-out and history writer, part 1 (M)
+
+- [ ] `EndpointCache` (stale-on-error refresh)
+- [ ] `FanoutListener` in a Kafka transaction
+- [ ] History writer for `events` and `deliveries` (batch upsert, collapse, precedence rule)
+
+**Done when:** sending an event creates `events` and `deliveries` rows, and an aborted fan-out transaction leaves no visible deliveries.
+
+## M5 — Happy path end to end (L)
+
+- [ ] ★ `DeliveryConsumerLoop`, ★ `OffsetTracker` (main topic only for now)
+- [ ] `WebhookHttpClient` with ★ `SafeDnsResolver`, the 15 s total deadline, 1 KB read limit
+- [ ] Signing on send; `ResultClassifier`; publishing `AttemptMessage`
+- [ ] History writer for `attempts`
+- [ ] `mock-receiver` `/ok` mode with signature check and `webhook-id` counting
+
+**Done when:** one curl to ingest produces a verified signed POST at `mock-receiver` and a `succeeded` delivery row.
+
+## M6 — Reliability (L, the core of the project)
+
+- [ ] ★ Retry tiers: due-time gate with pause/resume (`PartitionPauser`), `RetrySchedule`, jitter, fast mode
+- [ ] `hookline.deferred`, DLQ, dead reasons
+- [ ] ★ Gate and result Lua scripts: circuit breaker, in-flight leases, token bucket
+- [ ] 429 and 410 handling; endpoint auto-disable on 410
+- [ ] ★ Rebalance handling and graceful shutdown
+- [ ] Replay: single and bulk
+- [ ] Redis-down and Postgres-down behaviour from 05
+- [ ] All `mock-receiver` modes
+
+**Done when:** every row of the classification table (04-LLD §4.6) has a passing integration test.
+
+## M7 — Observability (M)
+
+- [ ] Micrometer metrics: ingest timer, delivery outcomes by type, end-to-end latency, open circuits, DLQ rate, gate errors
+- [ ] Kafka lag and lag age (kafka-exporter)
+- [ ] One Grafana dashboard (committed as JSON); alert rules from 05 §2
+- [ ] JSON logs with `eventId`, `deliveryId`, `endpointId`; no payloads or secrets
+
+**Done when:** the dashboard shows a live run end to end.
+
+## M8 — Local load testing (M)
+
+- [ ] Seed script (5,000 apps, ~10,000 endpoints, secrets into the receiver's Redis)
+- [ ] k6 scripts for S1–S6; `reconcile.sql` and checks R1–R5
+- [ ] Run every scenario at a low rate on the laptop; fix what breaks
+- [ ] First `BENCHMARKS.md` entries (marked "laptop, not headline")
+
+**Done when:** a 100,000-event S2 on the laptop reconciles with 0 lost.
+
+## M9 — Cloud benchmark (M)
+
+- [ ] Machine setup script; per-machine compose files
+- [ ] Run S1 → S6; optimisation loop on the top bottlenecks
+- [ ] Record everything in `BENCHMARKS.md` with screenshots; delete machines the same day
+
+**Done when:** the 1M run (S2) and the chaos run (S4) both reconcile with 0 lost on the benchmark environment.
+
+## M10 — Polish (S)
+
+- [ ] README: what it is, architecture diagram, how to run, headline numbers, links to docs
+- [ ] A 2-minute demo GIF or video: load running, broker killed, numbers holding
+- [ ] Rewrite the resume bullets using only measured numbers
+
+**Done when:** someone else can clone the repo and reproduce a small S2 from the README.
+
+## Later (only after M10)
+
+Simple web dashboard · Kubernetes + autoscaling on lag (KEDA) · benchmark against Confluent Parallel Consumer · signing-secret rotation · secret encryption at rest · per-tenant quotas · OpenTelemetry tracing.

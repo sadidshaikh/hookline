@@ -1,0 +1,609 @@
+openapi: 3.1.0
+info:
+  title: Hookline API
+  version: 1.0.0
+  description: |
+    Tenant-facing API of Hookline, a webhook delivery platform.
+
+    - Every call needs `Authorization: Bearer <api key>`.
+    - Errors use `application/problem+json` (RFC 9457).
+    - Lists use cursor pagination: pass `nextCursor` from a response as `cursor` to get the next page.
+    - Resources of other tenants are reported as `404`, never `403`, so their existence is not leaked.
+    - Event history is eventually consistent: a just-sent event can take a moment to appear.
+servers:
+  - url: http://localhost:8080
+    description: Local (Docker Compose)
+security:
+  - apiKey: []
+
+tags:
+  - name: Ingest
+  - name: Applications
+  - name: Endpoints
+  - name: History
+  - name: Replay
+
+paths:
+  /v1/apps/{appUid}/events:
+    parameters:
+      - $ref: '#/components/parameters/AppUid'
+    post:
+      tags: [Ingest]
+      summary: Send an event
+      description: |
+        Stores the event durably and returns `202`. Delivery to matching endpoints happens asynchronously.
+        Repeating a request with the same `idempotencyKey` within 24 h returns `200` with the original `eventId`.
+      operationId: sendEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendEventRequest'
+      responses:
+        '202':
+          description: Accepted and stored durably.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventAccepted'
+        '200':
+          description: Same idempotency key and body seen before; nothing new was published.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventAccepted'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: A request with the same idempotency key is still in progress. Retry shortly.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '413':
+          description: Payload larger than 64 KB.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: Idempotency key reused with a different body.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: The event could not be stored. Nothing was accepted; retry.
+          headers:
+            Retry-After:
+              schema: { type: integer }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    get:
+      tags: [History]
+      summary: List events of an application, newest first
+      operationId: listEvents
+      parameters:
+        - name: eventType
+          in: query
+          schema: { type: string }
+        - name: after
+          in: query
+          description: Only events created at or after this time.
+          schema: { type: string, format: date-time }
+        - name: before
+          in: query
+          description: Only events created before this time.
+          schema: { type: string, format: date-time }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of events.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/EventSummary' }
+                  nextCursor: { type: [string, 'null'] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/apps:
+    post:
+      tags: [Applications]
+      summary: Create an application
+      operationId: createApp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [uid, name]
+              properties:
+                uid:
+                  type: string
+                  pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'
+                  examples: [shoestore]
+                name: { type: string, maxLength: 200, examples: [ShoeStore] }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: An application with this `uid` already exists.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    get:
+      tags: [Applications]
+      summary: List applications
+      operationId: listApps
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of applications.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Application' }
+                  nextCursor: { type: [string, 'null'] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/apps/{appUid}:
+    parameters:
+      - $ref: '#/components/parameters/AppUid'
+    get:
+      tags: [Applications]
+      summary: Get an application
+      operationId: getApp
+      responses:
+        '200':
+          description: The application.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/apps/{appUid}/endpoints:
+    parameters:
+      - $ref: '#/components/parameters/AppUid'
+    post:
+      tags: [Endpoints]
+      summary: Create an endpoint
+      description: The URL must pass SSRF checks. The signing secret is returned only in this response.
+      operationId: createEndpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateEndpointRequest' }
+      responses:
+        '201':
+          description: Created. Store the secret now; it is not shown again.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Endpoint'
+                  - type: object
+                    required: [secret]
+                    properties:
+                      secret: { type: string, examples: ['whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw'] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    get:
+      tags: [Endpoints]
+      summary: List endpoints of an application
+      operationId: listEndpoints
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of endpoints.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Endpoint' }
+                  nextCursor: { type: [string, 'null'] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/endpoints/{endpointId}:
+    parameters:
+      - $ref: '#/components/parameters/EndpointId'
+    get:
+      tags: [Endpoints]
+      summary: Get an endpoint
+      operationId: getEndpoint
+      responses:
+        '200':
+          description: The endpoint.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Endpoint' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Endpoints]
+      summary: Update an endpoint
+      description: Set `status` to `active` to re-enable an endpoint that was disabled manually or by `410 Gone`.
+      operationId: updateEndpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                url: { type: string, format: uri }
+                eventTypes:
+                  type: array
+                  items: { type: string }
+                rateLimitPerSec: { type: integer, minimum: 1, maximum: 1000 }
+                status: { type: string, enum: [active, disabled] }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Endpoint' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Endpoints]
+      summary: Delete an endpoint
+      description: Deliveries still in flight for this endpoint end as dead (`endpoint_deleted`). History is kept.
+      operationId: deleteEndpoint
+      responses:
+        '204':
+          description: Deleted.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/events/{eventId}:
+    parameters:
+      - name: eventId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [History]
+      summary: Get an event, including its payload
+      operationId: getEvent
+      responses:
+        '200':
+          description: The event.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/events/{eventId}/deliveries:
+    parameters:
+      - name: eventId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [History]
+      summary: Delivery status of an event, one per endpoint
+      operationId: listEventDeliveries
+      responses:
+        '200':
+          description: Deliveries of the event.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Delivery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/deliveries/{deliveryId}:
+    parameters:
+      - $ref: '#/components/parameters/DeliveryId'
+    get:
+      tags: [History]
+      summary: Get a delivery
+      operationId: getDelivery
+      responses:
+        '200':
+          description: The delivery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Delivery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/deliveries/{deliveryId}/attempts:
+    parameters:
+      - $ref: '#/components/parameters/DeliveryId'
+    get:
+      tags: [History]
+      summary: Attempt history of a delivery, oldest first
+      operationId: listAttempts
+      responses:
+        '200':
+          description: Attempts of the delivery.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Attempt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/deliveries/{deliveryId}/replay:
+    parameters:
+      - $ref: '#/components/parameters/DeliveryId'
+    post:
+      tags: [Replay]
+      summary: Send one delivery again
+      description: Allowed when the delivery is `succeeded` or `dead`. Starts a fresh retry budget; `webhook-id` stays the same.
+      operationId: replayDelivery
+      responses:
+        '202':
+          description: Queued for delivery.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deliveryId, replayNo]
+                properties:
+                  deliveryId: { type: string, format: uuid }
+                  replayNo: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The delivery is still pending or retrying.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/endpoints/{endpointId}/replay:
+    parameters:
+      - $ref: '#/components/parameters/EndpointId'
+    post:
+      tags: [Replay]
+      summary: Send all dead deliveries of an endpoint again
+      description: Replays up to 10,000 dead deliveries created at or after `since`. Call again with `cursor` for more.
+      operationId: replayEndpoint
+      parameters:
+        - name: since
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '202':
+          description: Queued for delivery.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [replayed]
+                properties:
+                  replayed: { type: integer }
+                  nextCursor: { type: [string, 'null'] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: Tenant API key, e.g. `hk_…`. Stored by Hookline only as a SHA-256 hash.
+
+  parameters:
+    AppUid:
+      name: appUid
+      in: path
+      required: true
+      schema: { type: string, examples: [shoestore] }
+    EndpointId:
+      name: endpointId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    DeliveryId:
+      name: deliveryId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque value from a previous response's `nextCursor`.
+      schema: { type: string }
+
+  responses:
+    BadRequest:
+      description: The request is invalid.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Missing or unknown API key.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Not found, or owned by another tenant.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    SendEventRequest:
+      type: object
+      required: [eventType, payload]
+      properties:
+        eventType:
+          type: string
+          pattern: '^[a-z0-9_]+(\.[a-z0-9_]+)*$'
+          maxLength: 100
+          examples: [payment.succeeded]
+        payload:
+          type: object
+          description: Any JSON object. The whole request body must be at most 64 KB.
+          examples: [{ paymentId: pay_123, amount: 2000 }]
+        idempotencyKey:
+          type: string
+          maxLength: 200
+          examples: [order-42-paid]
+
+    EventAccepted:
+      type: object
+      required: [eventId]
+      properties:
+        eventId: { type: string, format: uuid }
+
+    EventSummary:
+      type: object
+      required: [id, eventType, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        eventType: { type: string }
+        idempotencyKey: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+
+    Event:
+      allOf:
+        - $ref: '#/components/schemas/EventSummary'
+        - type: object
+          required: [appUid, payload]
+          properties:
+            appUid: { type: string }
+            payload: { type: object }
+
+    Application:
+      type: object
+      required: [uid, name, createdAt]
+      properties:
+        uid: { type: string }
+        name: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    CreateEndpointRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Must be `https` and resolve only to public addresses.
+          examples: ['https://shoestore.in/payfast-webhook']
+        eventTypes:
+          type: array
+          description: Empty or missing means all event types.
+          items: { type: string }
+          examples: [[payment.succeeded, payment.failed]]
+        rateLimitPerSec: { type: integer, minimum: 1, maximum: 1000, default: 50 }
+
+    Endpoint:
+      type: object
+      required: [id, appUid, url, eventTypes, rateLimitPerSec, status, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        appUid: { type: string }
+        url: { type: string, format: uri }
+        eventTypes:
+          type: array
+          items: { type: string }
+        rateLimitPerSec: { type: integer }
+        status: { type: string, enum: [active, disabled] }
+        disabledReason: { type: [string, 'null'], enum: [manual, gone, null] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    Delivery:
+      type: object
+      required: [id, eventId, endpointId, status, replayNo, attemptCount, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Also the `webhook-id` header receivers see.
+        eventId: { type: string, format: uuid }
+        endpointId: { type: string, format: uuid }
+        status: { type: string, enum: [pending, retrying, succeeded, dead] }
+        replayNo: { type: integer }
+        attemptCount: { type: integer }
+        lastStatusCode: { type: [integer, 'null'] }
+        lastError: { type: [string, 'null'] }
+        deadReason:
+          type: [string, 'null']
+          enum: [exhausted, gone, endpoint_disabled, endpoint_deleted, ssrf_blocked, null]
+        nextAttemptAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    Attempt:
+      type: object
+      required: [id, attemptNo, replayNo, outcome, startedAt]
+      properties:
+        id: { type: string, format: uuid }
+        attemptNo: { type: integer }
+        replayNo: { type: integer }
+        outcome:
+          type: string
+          enum: [SUCCEEDED, GONE, RATE_LIMITED, CLIENT_ERROR, SERVER_ERROR, TIMEOUT,
+                 NETWORK_ERROR, BLOCKED, SKIPPED_CIRCUIT_OPEN, ENDPOINT_DISABLED, ENDPOINT_DELETED,
+                 INTERNAL_ERROR]
+        statusCode: { type: [integer, 'null'] }
+        latencyMs: { type: [integer, 'null'] }
+        error: { type: [string, 'null'] }
+        responseSnippet: { type: [string, 'null'], description: First 256 bytes of the response body. }
+        startedAt: { type: string, format: date-time }
+
+    Problem:
+      type: object
+      description: RFC 9457 problem details.
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri-reference, examples: ['https://hookline.dev/problems/payload-too-large'] }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }

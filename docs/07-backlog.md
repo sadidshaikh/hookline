@@ -24,12 +24,14 @@ The build, in order. Each milestone ends with something that runs and a check th
 
 ## M1 — Shared code: `common` (M)
 
-- [ ] Message records (`EventMessage`, `DeliveryMessage`, `AttemptMessage`) with JSON serde
-- [ ] `Ids` (UUIDv7, name-based IDs)
-- [ ] `WebhookSigner`, `WebhookVerifier` (constant-time compare)
-- [ ] ★ `AddressPolicy`, `UrlValidator` (SSRF ranges)
+- [x] Message records (`EventMessage`, `DeliveryMessage`, `AttemptMessage`) with JSON serde
+- [x] `Ids` (UUIDv7, name-based IDs)
+- [x] `WebhookSigner`, `WebhookVerifier` (constant-time compare)
+- [x] ★ `AddressPolicy`, `UrlValidator` (SSRF ranges)
 
 **Done when:** unit tests for signing (spec examples), IDs and address checks pass.
+
+_Status: code done and checked by hand against the Standard Webhooks spec vector, Python-computed UUIDv5 values and the SSRF range edges. The unit test files are still to be written (only when asked)._
 
 ## M2 — Management API (M)
 

@@ -1,0 +1,26 @@
+# Hookline: rules for coding sessions
+
+## Source of truth
+- The design lives in `docs/` (01 requirements → 07 backlog, `DECISIONS.md`, `api/openapi.yaml`). Follow it.
+  The original PDF is superseded. If code needs to differ from the design, change the doc (or add an ADR) in the same commit.
+- Work milestone by milestone from `docs/07-backlog.md`; tick items as they are done.
+- ★ items and these classes are written or reviewed line by line by the owner, so explain them, don't just generate them:
+  `OffsetTracker`, `DeliveryConsumerLoop`, `PartitionPauser`, the two Lua scripts, `Router`, `IdempotencyService`, `SafeDnsResolver`.
+
+## Stack
+- Java 25 (Gradle toolchain), Spring Boot 4.2.x, Spring MVC on virtual threads, Spring for Apache Kafka,
+  JdbcTemplate + Flyway, Redis (Lettuce + Lua), Apache HttpClient 5, Micrometer/Prometheus.
+- Gradle Kotlin DSL build scripts; application code is Java. Versions: `gradle/libs.versions.toml` and the Spring Boot BOM.
+- Modules: `common` (messages, ids, signing, ssrf, topic names), `api`, `worker`, `mock-receiver`.
+- `api` owns the schema: migrations in `api/src/main/resources/db/migration`.
+
+## Commands
+- Build: `./gradlew build`
+- Infra (1 broker): `cd deploy/compose && docker compose up -d`; 3 brokers: add `-f compose.yaml -f compose.cluster.yaml`
+- Run a service: `./gradlew :api:bootRun` (8080), `:worker:bootRun` (8081), `:mock-receiver:bootRun` (8090)
+
+## Rules
+- Tests: write test files only when the owner asks for them in that task.
+- Git: this repo commits as `sadidshaikh <shaikhsadid431@gmail.com>` (set in `.git/config`), never the work identity.
+  Check `git config user.email` before committing. Remote uses the `personal.github.com` SSH alias. Never push unless asked.
+- Headline numbers (throughput, latency) come only from measured runs recorded in `BENCHMARKS.md`.

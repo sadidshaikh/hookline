@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 5s
+
+# The services run on the host during development.
+scrape_configs:
+  - job_name: hookline-api
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["host.docker.internal:8080"]
+  - job_name: hookline-worker
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["host.docker.internal:8081"]
+  - job_name: hookline-mock-receiver
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["host.docker.internal:8090"]

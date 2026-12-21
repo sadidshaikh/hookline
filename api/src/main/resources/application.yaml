@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: hookline-api
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:postgresql://localhost:5432/hookline?reWriteBatchedInserts=true
+    username: hookline
+    password: hookline
+  flyway:
+    locations: classpath:db/migration
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus

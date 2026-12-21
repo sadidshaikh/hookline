@@ -12,13 +12,13 @@ The build, in order. Each milestone ends with something that runs and a check th
 
 ## M0 — Repository and infrastructure (M)
 
-- [ ] `git init`; `.gitignore`; commit `docs/`
-- [ ] Gradle multi-module (Kotlin DSL): `common`, `api`, `worker`, `mock-receiver`; Java 25; Spring Boot 4.x
-- [ ] `deploy/compose/`: Kafka (3 brokers, KRaft) plus a 1-broker dev profile, Postgres, Redis, kafka-ui, Prometheus, Grafana
-- [ ] Topic creation script with the partitions and settings from 02 and 04-LLD §4.1
-- [ ] Flyway `V1__baseline.sql` from 04-data-model
-- [ ] GitHub Actions: build and test on every push
-- [ ] `CLAUDE.md` (project rules for coding sessions), `README.md` stub, empty `BENCHMARKS.md`
+- [x] `git init`; `.gitignore`; commit `docs/`
+- [x] Gradle multi-module (Kotlin DSL): `common`, `api`, `worker`, `mock-receiver`; Java 25; Spring Boot 4.x
+- [x] `deploy/compose/`: Kafka (3 brokers, KRaft) plus a 1-broker dev profile, Postgres, Redis, kafka-ui, Prometheus, Grafana
+- [x] Topic creation script with the partitions and settings from 02 and 04-LLD §4.1
+- [x] Flyway `V1__baseline.sql` from 04-data-model
+- [x] GitHub Actions: build and test on every push (workflow written; first run happens on the first push)
+- [x] `CLAUDE.md` (project rules for coding sessions), `README.md` stub, empty `BENCHMARKS.md`
 
 **Done when:** `docker compose up` starts everything and `./gradlew build` passes in CI.
 

@@ -35,12 +35,14 @@ _Status: done. 162 unit tests in `common` pass, including the Standard Webhooks 
 
 ## M2 — Management API (M)
 
-- [ ] Tenant seed script (API key → SHA-256 hash)
-- [ ] `ApiKeyFilter` + tenant cache; problem+json errors; cursor pagination
-- [ ] Applications: create, get, list
-- [ ] Endpoints: create (SSRF check, secret generated and shown once), get, list, update, delete
+- [x] Tenant seed script (API key → SHA-256 hash)
+- [x] `ApiKeyFilter` + tenant cache; problem+json errors; cursor pagination
+- [x] Applications: create, get, list
+- [x] Endpoints: create (SSRF check, secret generated and shown once), get, list, update, delete
 
 **Done when:** you can create an app and an endpoint with curl, and cross-tenant calls return 404.
+
+_Status: done and checked with curl against the local stack (two tenants; cross-tenant get, update, delete and list all 404; SSRF refused on create and update; secret shown only at creation; Postgres outage gives 503 for unknown keys). Automated tests for M2 not written yet._
 
 ## M3 — Ingest (M)
 

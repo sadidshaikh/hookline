@@ -8,11 +8,20 @@ spring:
     url: jdbc:postgresql://localhost:5432/hookline?reWriteBatchedInserts=true
     username: hookline
     password: hookline
+    hikari:
+      # Fail fast when Postgres is down (default 30 s): callers get a 503 quickly instead of hanging.
+      connection-timeout: 3s
   flyway:
     locations: classpath:db/migration
 
 server:
   port: 8080
+
+# SSRF: production defaults (https only, no allow-listed hosts). The 'local' profile relaxes them.
+hookline:
+  ssrf:
+    allow-http: false
+    allowed-hosts: []
 
 management:
   endpoints:

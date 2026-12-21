@@ -17,5 +17,6 @@ Requires Docker. Java 25 is downloaded by Gradle if missing.
 ```bash
 cd deploy/compose && docker compose up -d   # (HOOKLINE_REDIS_PORT=6380 etc. if a port is taken) Kafka, Postgres, Redis, kafka-ui :8088, Prometheus :9090, Grafana :3000
 ./gradlew build
-./gradlew :api:bootRun
+./gradlew :api:bootRun --args='--spring.profiles.active=local'   # local: allows http and localhost endpoints
+scripts/create-tenant.sh PayFast             # prints an API key once
 ```

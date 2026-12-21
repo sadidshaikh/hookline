@@ -17,7 +17,9 @@
 ## Commands
 - Build: `./gradlew build`
 - Infra (1 broker): `cd deploy/compose && docker compose up -d`; 3 brokers: add `-f compose.yaml -f compose.cluster.yaml`
-- Run a service: `./gradlew :api:bootRun` (8080), `:worker:bootRun` (8081), `:mock-receiver:bootRun` (8090)
+- Run a service: `./gradlew :api:bootRun --args='--spring.profiles.active=local'` (8080), `:worker:bootRun` (8081), `:mock-receiver:bootRun` (8090)
+
+- Create a tenant (prints its API key once): `scripts/create-tenant.sh <name>`
 
 ## Rules
 - Tests: write test files only when the owner asks for them in that task.

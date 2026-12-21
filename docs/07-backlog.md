@@ -46,11 +46,13 @@ _Status: done and checked with curl against the local stack (two tenants; cross-
 
 ## M3 — Ingest (M)
 
-- [ ] Validation (event type pattern, 64 KB limit)
-- [ ] ★ `IdempotencyService` (pending → done, compare-and-delete on failure, key-derived event ID)
-- [ ] `EventPublisher` with durable producer settings; 202 / 200 / 409 / 422 / 503
+- [x] Validation (event type pattern, 64 KB limit)
+- [x] ★ `IdempotencyService` (pending → done, compare-and-delete on failure, key-derived event ID)
+- [x] `EventPublisher` with durable producer settings; 202 / 200 / 409 / 422 / 503
 
 **Done when:** every idempotency case in 06 §1 passes, including "Kafka down → 503 and key removed".
+
+_Status: done and checked by hand against the local stack: new key 202; repeat 200 with the same id; other body 422; 20 concurrent requests → one 202, the rest 409/200, one copy in Kafka; Kafka down → 503 in ≤5 s, key removed, retry 202 with the same id; Redis down → fail open in ~10 ms. Automated tests not written yet._
 
 ## M4 — Fan-out and history writer, part 1 (M)
 

@@ -70,6 +70,10 @@ It carries everything needed to create the delivery row too, because it may reac
 
 Producer settings: `acks=all`, `enable.idempotence=true`, `compression.type=lz4`, `linger.ms=5`, `batch.size=64KB`. Topics use `min.insync.replicas=2`, so a confirmed write exists on at least 2 brokers.
 
+Fail-fast settings, so a Kafka outage becomes a `503` in seconds instead of a hung request: `max.block.ms=2000` (wait for metadata inside `send()`; the default is 60 s), `request.timeout.ms=3000`, `delivery.timeout.ms=5000` (equal to the publish timeout; the request waits 1 s longer so it reads the producer's final verdict). Redis commands are rejected immediately while Redis is disconnected (Lettuce `REJECT_COMMANDS`), so fail-open ingest stays fast during a Redis outage.
+
+**Body hash** (for 200 vs 422): SHA-256 of `eventType` + `\n` + the payload re-serialized compactly. Whitespace differences don't matter; a different field order counts as a different body.
+
 ### Idempotency without losing events
 
 The original plan set the key **before** publishing; if the publish then failed, the client's retry was told "already done" for an event that never existed. The fixed algorithm:

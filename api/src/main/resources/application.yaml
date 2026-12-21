@@ -10,15 +10,44 @@ spring:
     password: hookline
     hikari:
       # Fail fast when Postgres is down (default 30 s): callers get a 503 quickly instead of hanging.
-      connection-timeout: 3s
+      connection-timeout: 3000   # milliseconds; Hikari binds this as a plain number
   flyway:
     locations: classpath:db/migration
+  data:
+    redis:
+      host: localhost
+      port: ${HOOKLINE_REDIS_PORT:6379}
+      timeout: 500ms
+      connect-timeout: 500ms
+  kafka:
+    bootstrap-servers: localhost:9094
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      # Durable writes (docs/04-low-level-design.md §2): confirmed by all in-sync replicas (at least 2 of 3).
+      acks: all
+      compression-type: lz4
+      batch-size: 64KB
+      properties:
+        enable.idempotence: true
+        linger.ms: 5
+        # Fail fast when Kafka is down, so the client gets a 503 in seconds:
+        # max.block.ms bounds the wait for metadata inside send() (default 60 s);
+        # delivery.timeout.ms bounds retries of one record and equals hookline.ingest.publish-timeout.
+        max.block.ms: 2000
+        request.timeout.ms: 3000
+        delivery.timeout.ms: 5000
 
 server:
   port: 8080
 
 # SSRF: production defaults (https only, no allow-listed hosts). The 'local' profile relaxes them.
 hookline:
+  ingest:
+    max-payload-bytes: 65536
+    publish-timeout: 5s
+    pending-ttl: 60s
+    done-ttl: 24h
   ssrf:
     allow-http: false
     allowed-hosts: []

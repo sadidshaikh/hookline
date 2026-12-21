@@ -1,5 +1,6 @@
 package dev.hookline.api.web;
 
+import dev.hookline.api.ingest.IngestExceptions;
 import dev.hookline.common.ssrf.InvalidEndpointUrlException;
 import jakarta.validation.ConstraintViolationException;
 import java.util.List;
@@ -60,6 +61,41 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler({Cursor.InvalidCursorException.class, ConstraintViolationException.class})
     ProblemDetail badRequest(RuntimeException e) {
         return Problems.of(HttpStatus.BAD_REQUEST, "invalid-request", "Invalid request", e.getMessage());
+    }
+
+    @ExceptionHandler(IngestExceptions.PayloadTooLarge.class)
+    ProblemDetail payloadTooLarge(IngestExceptions.PayloadTooLarge e) {
+        return Problems.of(HttpStatus.CONTENT_TOO_LARGE, "payload-too-large", "Payload too large", e.getMessage());
+    }
+
+    @ExceptionHandler(IngestExceptions.InvalidEvent.class)
+    ProblemDetail invalidEvent(IngestExceptions.InvalidEvent e) {
+        ProblemDetail problem = Problems.of(HttpStatus.BAD_REQUEST, "invalid-request", "Invalid request",
+                e.field().isEmpty() ? e.getMessage() : e.field() + " " + e.getMessage());
+        if (!e.field().isEmpty()) {
+            problem.setProperty("errors", List.of(Map.of("field", e.field(), "message", e.getMessage())));
+        }
+        return problem;
+    }
+
+    @ExceptionHandler(IngestExceptions.IdempotencyInProgress.class)
+    ResponseEntity<ProblemDetail> idempotencyInProgress(IngestExceptions.IdempotencyInProgress e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).header(HttpHeaders.RETRY_AFTER, "1")
+                .body(Problems.of(HttpStatus.CONFLICT, "idempotency-in-progress", "Request in progress", e.getMessage()));
+    }
+
+    @ExceptionHandler(IngestExceptions.IdempotencyMismatch.class)
+    ProblemDetail idempotencyMismatch(IngestExceptions.IdempotencyMismatch e) {
+        return Problems.of(HttpStatus.UNPROCESSABLE_CONTENT, "idempotency-key-reused", "Idempotency key reused",
+                e.getMessage());
+    }
+
+    @ExceptionHandler(IngestExceptions.PublishFailed.class)
+    ResponseEntity<ProblemDetail> publishFailed(IngestExceptions.PublishFailed e) {
+        // The cause says why Kafka failed; the payload is never logged.
+        log.warn("Event not stored: {}", e.getCause() == null ? "unknown" : e.getCause().toString());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, "1")
+                .body(Problems.of(HttpStatus.SERVICE_UNAVAILABLE, "unavailable", "Service unavailable", e.getMessage()));
     }
 
     @ExceptionHandler(DataAccessException.class)

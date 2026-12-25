@@ -56,9 +56,11 @@ _Status: done and checked by hand against the local stack: new key 202; repeat 2
 
 ## M4 — Fan-out and history writer, part 1 (M)
 
-- [ ] `EndpointCache` (stale-on-error refresh)
-- [ ] `FanoutListener` in a Kafka transaction
-- [ ] History writer for `events` and `deliveries` (batch upsert, collapse, precedence rule)
+- [x] `EndpointCache` (stale-on-error refresh)
+- [x] `FanoutListener` in a Kafka transaction
+- [x] History writer for `events` and `deliveries` (batch upsert, collapse, precedence rule)
+
+Status: done. 23,000 events fanned out to 23,000 deliveries with matching rows. With Postgres stopped mid-batch, the aborted transaction's deliveries were never visible, and exactly 200 of 200 became visible after recovery (04-LLD §3).
 
 **Done when:** sending an event creates `events` and `deliveries` rows, and an aborted fan-out transaction leaves no visible deliveries.
 

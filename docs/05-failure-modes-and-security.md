@@ -93,6 +93,8 @@ A short list, each tied to an SLO:
 | Ingest slow | p99 > 50 ms for 5 min | NFR-2 |
 | Delivery falling behind | Lag age on `deliveries` > 60 s | NFR-3 |
 | History falling behind | Lag age on `history` > 5 min | NFR-11 |
+
+Note for lag on transactional topics (`deliveries`, `retry.*`): every committed transaction leaves a commit marker that takes one offset but holds no message. A fully caught-up consumer can therefore show a lag of 1 per partition indefinitely. Lag and lag-age alerts must ignore a lag of 1 on these topics, or measure age from the last *message*, not the last offset (seen in M4).
 | Dead deliveries spiking | DLQ rate > 1% of deliveries for 10 min | FR-11 |
 | Poison records | Any record on `hookline.poison` | — |
 | Dependency down | Kafka, Postgres or Redis health check failing | — |

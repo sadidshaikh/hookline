@@ -118,6 +118,16 @@ Every consumer of `deliveries` and `retry.*` uses `isolation.level=read_committe
 
 Endpoints created or changed within the last 30 s may not be seen yet (cache refresh). That is documented behaviour.
 
+Failure handling (implemented in M4):
+
+- **A failure anywhere in the batch aborts the whole transaction** and the batch is fetched again. Retries use backoff (200 ms doubling to 10 s) **without limit**: Spring's default after-rollback processor gives up after 10 tries, which would drop events, so it is replaced. An event is never skipped because of a failure.
+- **Cache miss while Postgres is down:** the load throws, the batch aborts and waits. Apps already cached keep fanning out (stale-on-error, 05 §1.3).
+- **Unreadable event record:** copied to `hookline.poison` (with source topic, partition, offset and error headers) and skipped. This is the only skip.
+- **Crashed producer:** `transaction.timeout.ms` = 10 s (default 60 s). Until the coordinator aborts a dead producer's open transaction, `read_committed` readers can't read past it on those partitions, so this bounds the stall.
+- **`transactional.id` prefix** is unique per process (`hookline-fanout-<instance-id>-`), as Spring Kafka's EOS mode V2 requires.
+
+Verified in M4: 200 events queued in front of an event for an uncached app, then Postgres stopped. The batch rolled back on every retry, leaving 1,710 aborted copies in the log that no `read_committed` reader saw. After Postgres returned, exactly 200 deliveries became visible, each once.
+
 ## 4. Delivery engine
 
 The core of the project. It reads `hookline.deliveries`, `hookline.retry.1…5` and `hookline.deferred` in one consumer group, `delivery`.
@@ -286,6 +296,7 @@ Apache HttpClient 5, classic (blocking) API on virtual threads (ADR-009):
 - For each batch: collapse to one change per primary key (04-data-model §2) → one JDBC batch upsert (`reWriteBatchedInserts=true`) → commit the DB transaction → then the listener returns and Spring commits the offsets.
 - A DB error re-throws, and `DefaultErrorHandler` retries the whole batch with backoff, without limit. History is never skipped; if Postgres is down, the backlog waits in Kafka (ADR-004).
 - Records that can't be deserialized go to `hookline.poison` for inspection. Nothing else is ever skipped.
+- The history writer doesn't use Kafka transactions: it commits to Postgres first, then commits offsets. A crash between the two writes the batch again, which the idempotent upserts absorb. It reads `deliveries` with `read_committed`, so rows never come from an aborted fan-out.
 - `AttemptMessage` with outcome `GONE` also sets `endpoints.status = 'disabled', disabled_reason = 'gone'`.
 
 ### Delivery status

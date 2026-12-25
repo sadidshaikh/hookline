@@ -4,9 +4,29 @@ spring:
   threads:
     virtual:
       enabled: true
+  datasource:
+    url: jdbc:postgresql://localhost:5432/hookline?reWriteBatchedInserts=true
+    username: hookline
+    password: hookline
+    hikari:
+      connection-timeout: 3000   # milliseconds
+  kafka:
+    bootstrap-servers: localhost:9094
 
 server:
   port: 8081
+
+hookline:
+  worker:
+    # Must differ per running instance (transactional.id prefix); defaults to a random id per process.
+    instance-id: ${HOSTNAME:local}-${random.uuid}
+    fanout:
+      concurrency: 3            # consumers in group "fanout" (hookline.events has 12 partitions)
+    history:
+      concurrency: 3            # consumers per history listener in group "history"
+      max-batch: 500            # records per poll and per database batch
+  cache:
+    endpoint-refresh: 30s
 
 management:
   endpoints:

@@ -17,7 +17,8 @@
 ## Commands
 - Build: `./gradlew build`
 - Infra (1 broker): `cd deploy/compose && docker compose up -d`; 3 brokers: add `-f compose.yaml -f compose.cluster.yaml`
-- Run a service: `./gradlew :api:bootRun --args='--spring.profiles.active=local'` (8080), `:worker:bootRun` (8081), `:mock-receiver:bootRun` (8090)
+- Run a service: `./gradlew :api:bootRun --args='--spring.profiles.active=local'` (8080), `:worker:bootRun --args='--spring.profiles.active=local'` (8081), `:mock-receiver:bootRun` (8090)
+- Give mock-receiver an endpoint's secret (from stdin, never echoed): `… | scripts/register-receiver-secret.sh <n>`
 
 - Create a tenant (prints its API key once): `scripts/create-tenant.sh <name>`
 

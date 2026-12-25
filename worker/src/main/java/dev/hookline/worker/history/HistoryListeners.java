@@ -1,5 +1,7 @@
 package dev.hookline.worker.history;
 
+import dev.hookline.common.messages.AttemptMessage;
+import dev.hookline.common.messages.AttemptOutcome;
 import dev.hookline.common.messages.DeliveryMessage;
 import dev.hookline.common.messages.EventMessage;
 import dev.hookline.common.messages.MalformedMessageException;
@@ -8,7 +10,11 @@ import dev.hookline.common.topics.Topics;
 import dev.hookline.worker.kafka.PoisonPublisher;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
 import java.util.function.Function;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -16,7 +22,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * The only writer of history tables (ADR-004). One batch listener per topic, consumer group {@code history}.
+ * The only writer of history tables (ADR-004). One batch listener per topic (events, deliveries, attempts), consumer group {@code history}.
  *
  * <p>Per batch: parse (unreadable records → poison) → collapse to one change per id → one batch upsert in one
  * database transaction → return, after which the container commits the Kafka offsets. If the database fails, the
@@ -67,6 +73,43 @@ public class HistoryListeners {
         if (!collapsed.isEmpty()) {
             tx.executeWithoutResult(status -> history.upsertDeliveries(collapsed));
         }
+    }
+
+    /**
+     * One attempt message writes three things in one database transaction: the attempt row, the delivery row's new
+     * state (only if it outranks what is there), and, for {@code GONE}, the endpoint's auto-disable.
+     */
+    @KafkaListener(id = "history-attempts", topics = Topics.ATTEMPTS, groupId = "history",
+            containerFactory = "historyContainerFactory")
+    public void onAttempts(List<ConsumerRecord<String, byte[]>> records) {
+        List<AttemptMessage> attempts = parse(records, AttemptMessage.class, a -> a);
+        if (attempts.isEmpty()) {
+            return;
+        }
+        List<AttemptRow> attemptRows = new ArrayList<>(attempts.size());
+        List<DeliveryRow> deliveryRows = new ArrayList<>(attempts.size());
+        Set<UUID> gone = new LinkedHashSet<>();
+        for (AttemptMessage a : attempts) {
+            attemptRows.add(new AttemptRow(a.attemptId(), a.tenantId(), a.deliveryId(), a.endpointId(), a.replayNo(),
+                    a.attemptNo(), a.outcome().name(), a.statusCode(), a.latencyMs(), a.error(), a.responseSnippet(),
+                    a.startedAt()));
+            deliveryRows.add(new DeliveryRow(a.deliveryId(), a.tenantId(), a.appId(), a.eventId(), a.endpointId(),
+                    a.deliveryStatus().name().toLowerCase(Locale.ROOT), a.replayNo(), a.attemptNo(), a.statusCode(),
+                    a.error(), a.deadReason() == null ? null : a.deadReason().name().toLowerCase(Locale.ROOT),
+                    a.nextAttemptAt(), a.eventCreatedAt(), a.startedAt()));
+            if (a.outcome() == AttemptOutcome.GONE) {
+                gone.add(a.endpointId());
+            }
+        }
+        List<AttemptRow> uniqueAttempts = BatchCollapser.attempts(attemptRows);
+        List<DeliveryRow> collapsed = BatchCollapser.deliveries(deliveryRows);
+        tx.executeWithoutResult(status -> {
+            history.insertAttempts(uniqueAttempts);
+            history.upsertDeliveries(collapsed);
+            if (!gone.isEmpty()) {
+                history.disableGoneEndpoints(new ArrayList<>(gone));
+            }
+        });
     }
 
     private <M, R> List<R> parse(List<ConsumerRecord<String, byte[]>> records, Class<M> type, Function<M, R> toRow) {

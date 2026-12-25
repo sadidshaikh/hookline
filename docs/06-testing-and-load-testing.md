@@ -63,7 +63,9 @@ For every request it:
 2. Records the `webhook-id`: `SADD` returns 1 for new, 0 for duplicate. Counters: `unique`, `duplicate`, `bad_signature`.
 3. Records **end-to-end latency per mode**: receive time minus the event's `timestamp` in the body. This is how NFR-4 is measured: healthy (`/ok`) latency is compared between runs with and without broken endpoints.
 
-It uses its own Redis, so receiver bookkeeping doesn't load Hookline's Redis.
+It uses its own Redis, so receiver bookkeeping doesn't load Hookline's Redis. Locally that is database 1 of the compose Redis; the benchmark gives it a separate Redis server.
+
+Keys: `mr:secret:<n>` (secret of receiver `n`; `scripts/register-receiver-secret.sh <n>` reads it from stdin), `mr:ids` (seen `webhook-id`s), `mr:count:{unique,duplicate,bad_signature}`. `GET /stats` returns the counters and `DELETE /stats` clears ids and counters before a run. A request that fails verification gets `401`.
 
 ## 3. Load-test scenarios
 

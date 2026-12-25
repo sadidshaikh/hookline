@@ -25,8 +25,15 @@ hookline:
     history:
       concurrency: 3            # consumers per history listener in group "history"
       max-batch: 500            # records per poll and per database batch
+    delivery:
+      consumers: 4              # consumer loops in group "delivery", one platform thread each
+      window: 1000              # per partition: polled but not committable before pausing (04-LLD §4.3)
+      total-timeout: 15s        # whole POST, including a slow body
+      connect-timeout: 5s
   cache:
     endpoint-refresh: 30s
+  ssrf:
+    allowed-hosts: []           # production: none
 
 management:
   endpoints:

@@ -122,6 +122,7 @@ Failure handling (implemented in M4):
 
 - **A failure anywhere in the batch aborts the whole transaction** and the batch is fetched again. Retries use backoff (200 ms doubling to 10 s) **without limit**: Spring's default after-rollback processor gives up after 10 tries, which would drop events, so it is replaced. An event is never skipped because of a failure.
 - **Cache miss while Postgres is down:** the load throws, the batch aborts and waits. Apps already cached keep fanning out (stale-on-error, 05 §1.3).
+- **Cache rules** (`StaleOnErrorCache`, used for both endpoint caches in the worker): after 30 s the next read reloads *before* answering; if that fails, the last good value is served and the reload retried at most every 5 s; nothing older than 1 h is served. Caffeine's `refreshAfterWrite` was not enough: the first read after the interval still returns the old value, so on a quiet app the list could be up to an hour old and a new endpoint could miss events (found in M5).
 - **Unreadable event record:** copied to `hookline.poison` (with source topic, partition, offset and error headers) and skipped. This is the only skip.
 - **Crashed producer:** `transaction.timeout.ms` = 10 s (default 60 s). Until the coordinator aborts a dead producer's open transaction, `read_committed` readers can't read past it on those partitions, so this bounds the stall.
 - **`transactional.id` prefix** is unique per process (`hookline-fanout-<instance-id>-`), as Spring Kafka's EOS mode V2 requires.
@@ -175,6 +176,7 @@ loop:
   every 1 s: consumer.commitAsync(tracker.committableOffsets())
 ```
 
+- **One loop thread owns the consumer, the tracker and the pauser.** Worker threads report a finished record on a queue that the loop drains, so none of them needs a lock.
 - **Never sleep instead of polling.** Pausing a partition still lets `poll()` run, so the consumer stays in the group. Sleeping past `max.poll.interval.ms` would trigger a rebalance.
 - **Offset tracker.** Per partition, a sorted set of offsets still in flight. The committable offset is the smallest in-flight offset, or (if none) the highest seen + 1. A slow record holds back the *commit*, not the *work*: later records are sent to receivers immediately.
 - **Window (backpressure).** If a partition has more than `W = 1,000` records polled but not committable, it is paused (reason: `WINDOW_FULL`) until it drops below `W/2`. This bounds memory and the number of re-sends after a crash.
@@ -280,6 +282,8 @@ Apache HttpClient 5, classic (blocking) API on virtual threads (ADR-009):
 - The same validator runs in `api` when an endpoint is created or its URL changes (FR-16). Scheme must be `https` (`http` allowed only in local mode); no user info in the URL.
 - Timeouts: connect 5 s, and a **total** deadline of 15 s per call. Apache HttpClient's response timeout applies per socket read, so a receiver dripping one byte at a time could hold a call forever; a timer cancels any call still running at 15 s. Redirects and automatic retries are disabled. Only the first 1 KB of the response body is read; 256 bytes are stored.
 - Connection pool: max per route = in-flight cap (25); max total = 10,000 per instance.
+- Response compression is off, so the 1 KB limit is on raw bytes (no decompression bomb). NUL characters are removed from the stored snippet and error text: Postgres rejects them in `text` columns, which would stall the history writer.
+- HttpClient 5.6 calls `DnsResolver.resolve(host, port)` for every new connection; `SafeDnsResolver` overrides it explicitly. The resolver is skipped only for an `HttpHost` built with an `InetAddress`, which the client never does.
 
 ### 4.9 Rebalancing and shutdown
 

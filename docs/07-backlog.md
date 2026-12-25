@@ -66,11 +66,13 @@ Status: done. 23,000 events fanned out to 23,000 deliveries with matching rows. 
 
 ## M5 — Happy path end to end (L)
 
-- [ ] ★ `DeliveryConsumerLoop`, ★ `OffsetTracker` (main topic only for now)
-- [ ] `WebhookHttpClient` with ★ `SafeDnsResolver`, the 15 s total deadline, 1 KB read limit
-- [ ] Signing on send; `ResultClassifier`; publishing `AttemptMessage`
-- [ ] History writer for `attempts`
-- [ ] `mock-receiver` `/ok` mode with signature check and `webhook-id` counting
+- [x] ★ `DeliveryConsumerLoop`, ★ `OffsetTracker` (main topic only for now)
+- [x] `WebhookHttpClient` with ★ `SafeDnsResolver`, the 15 s total deadline, 1 KB read limit
+- [x] Signing on send; `ResultClassifier`; publishing `AttemptMessage`
+- [x] History writer for `attempts`
+- [x] `mock-receiver` `/ok` mode with signature check and `webhook-id` counting
+
+Status: done. One curl → verified signed POST → `succeeded` row. 3,000 events with a graceful worker restart midway: 3,000 unique at the receiver, 0 duplicates, 0 bad signatures. Also seen: 401 → `CLIENT_ERROR`, connection refused → `NETWORK_ERROR`, a URL rebound to 127.0.0.1 → `BLOCKED` / dead `ssrf_blocked` with nothing sent. ★ `PartitionPauser` was written here (the window needs it); its due-time use comes in M6. Failed tries are recorded as `retrying` but not yet routed to a retry tier (M6, `Router`). Fixed on the way: the endpoint caches could serve hour-old lists on quiet apps (04-LLD §3).
 
 **Done when:** one curl to ingest produces a verified signed POST at `mock-receiver` and a `succeeded` delivery row.
 

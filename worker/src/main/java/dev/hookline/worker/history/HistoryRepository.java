@@ -6,6 +6,7 @@ import java.sql.Types;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -36,6 +37,19 @@ public class HistoryRepository {
               updated_at = excluded.updated_at
             where (deliveries.replay_no, (deliveries.status = 'succeeded')::int, deliveries.attempt_count)
                 < (excluded.replay_no,  (excluded.status  = 'succeeded')::int, excluded.attempt_count)
+            """;
+
+    private static final String INSERT_ATTEMPT = """
+            insert into attempts (id, tenant_id, delivery_id, endpoint_id, replay_no, attempt_no, outcome, status_code,
+                                  latency_ms, error, response_snippet, started_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            on conflict (id) do nothing
+            """;
+
+    /** A 410 Gone disables the endpoint (FR-12). Only an active endpoint changes: a manual disable keeps its reason. */
+    private static final String DISABLE_GONE = """
+            update endpoints set status = 'disabled', disabled_reason = 'gone', updated_at = now()
+            where id = ? and status = 'active'
             """;
 
     private final JdbcTemplate jdbc;
@@ -73,6 +87,27 @@ public class HistoryRepository {
             setTime(ps, 13, r.createdAt());
             setTime(ps, 14, r.updatedAt());
         });
+    }
+
+    public void insertAttempts(List<AttemptRow> rows) {
+        batch(INSERT_ATTEMPT, rows, (ps, r) -> {
+            ps.setObject(1, r.id());
+            ps.setObject(2, r.tenantId());
+            ps.setObject(3, r.deliveryId());
+            ps.setObject(4, r.endpointId());
+            ps.setInt(5, r.replayNo());
+            ps.setInt(6, r.attemptNo());
+            ps.setString(7, r.outcome());
+            ps.setObject(8, r.statusCode(), Types.INTEGER);
+            ps.setObject(9, r.latencyMs(), Types.INTEGER);
+            ps.setString(10, r.error());
+            ps.setString(11, r.responseSnippet());
+            setTime(ps, 12, r.startedAt());
+        });
+    }
+
+    public void disableGoneEndpoints(List<UUID> endpointIds) {
+        batch(DISABLE_GONE, endpointIds, (ps, id) -> ps.setObject(1, id));
     }
 
     @FunctionalInterface

@@ -1,0 +1,6 @@
+# Local runs: mock-receiver runs on this machine, which the SSRF policy would otherwise block (127.0.0.1).
+hookline:
+  ssrf:
+    allowed-hosts:
+      - localhost
+      - mock-receiver

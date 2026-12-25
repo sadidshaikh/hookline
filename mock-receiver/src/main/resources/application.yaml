@@ -4,6 +4,13 @@ spring:
   threads:
     virtual:
       enabled: true
+  data:
+    redis:
+      host: ${MOCK_RECEIVER_REDIS_HOST:localhost}
+      port: ${MOCK_RECEIVER_REDIS_PORT:${HOOKLINE_REDIS_PORT:6379}}
+      # Its own database, so its keys never mix with Hookline's (db 0). The benchmark gives it a separate
+      # Redis server instead, so its load doesn't touch Hookline's Redis (06 §2).
+      database: ${MOCK_RECEIVER_REDIS_DB:1}
 
 server:
   port: 8090

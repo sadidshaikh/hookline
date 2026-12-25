@@ -28,6 +28,15 @@ public final class BatchCollapser {
         return new ArrayList<>(byId.values());
     }
 
+    /** Attempts never change: the first copy of each id is kept. */
+    public static List<AttemptRow> attempts(List<AttemptRow> rows) {
+        Map<UUID, AttemptRow> byId = new LinkedHashMap<>();
+        for (AttemptRow row : rows) {
+            byId.putIfAbsent(row.id(), row);
+        }
+        return new ArrayList<>(byId.values());
+    }
+
     /** The highest-precedence change of each delivery is kept; on a tie, the first one. */
     public static List<DeliveryRow> deliveries(List<DeliveryRow> rows) {
         Map<UUID, DeliveryRow> byId = new LinkedHashMap<>();

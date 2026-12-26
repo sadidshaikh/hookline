@@ -16,4 +16,13 @@ dependencies {
     implementation("org.apache.httpcomponents.client5:httpclient5")
     runtimeOnly("org.postgresql:postgresql")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
+
+    // Integration tests against real Kafka, Postgres and Redis in containers (docs/06 §1).
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.testcontainers:testcontainers-kafka")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+    testImplementation("org.awaitility:awaitility")
+    // The schema belongs to api; tests apply api's migrations with Flyway.
+    testImplementation("org.springframework.boot:spring-boot-starter-flyway")
+    testImplementation("org.flywaydb:flyway-database-postgresql")
 }

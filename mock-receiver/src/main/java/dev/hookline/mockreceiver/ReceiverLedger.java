@@ -7,6 +7,8 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -15,7 +17,8 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>{@code mr:secret:<n>}: the signing secret of receiver {@code n}, put there by the seed script.</li>
  *   <li>{@code mr:ids}: every {@code webhook-id} seen. {@code SADD} returns 1 for a new id, 0 for a duplicate.</li>
- *   <li>{@code mr:count:*}: unique, duplicate and bad-signature counters, which load tests reconcile against.</li>
+ *   <li>{@code mr:count:*}: unique, duplicate and bad-signature counters, which load tests reconcile against, and
+ *       responses per mode and status ({@code mr:count:flaky.500}).</li>
  * </ul>
  */
 @Component
@@ -51,18 +54,30 @@ public class ReceiverLedger {
         redis.opsForValue().increment(COUNT + counter);
     }
 
+    /** The three reconciliation counters (always present), then responses per mode and status, e.g. flaky.500. */
     public Map<String, Long> stats() {
         Map<String, Long> stats = new LinkedHashMap<>();
         for (String counter : new String[] {"unique", "duplicate", "bad_signature"}) {
-            String value = redis.opsForValue().get(COUNT + counter);
-            stats.put(counter, value == null ? 0 : Long.parseLong(value));
+            stats.put(counter, read(COUNT + counter));
+        }
+        Set<String> keys = redis.keys(COUNT + "*"); // a handful of keys in the receiver's own database
+        if (keys != null) {
+            new TreeSet<>(keys).forEach(key -> stats.putIfAbsent(key.substring(COUNT.length()), read(key)));
         }
         return stats;
     }
 
-    /** Clears seen ids and counters before a test run. Secrets are kept. */
+    private long read(String key) {
+        String value = redis.opsForValue().get(key);
+        return value == null ? 0 : Long.parseLong(value);
+    }
+
+    /** Clears seen ids and every counter before a test run. Secrets are kept. */
     public void reset() {
         redis.delete(IDS);
-        redis.delete(java.util.List.of(COUNT + "unique", COUNT + "duplicate", COUNT + "bad_signature"));
+        Set<String> keys = redis.keys(COUNT + "*");
+        if (keys != null && !keys.isEmpty()) {
+            redis.delete(keys);
+        }
     }
 }

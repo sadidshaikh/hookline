@@ -5,12 +5,14 @@ import dev.hookline.common.messages.AttemptMessage;
 import dev.hookline.common.messages.AttemptOutcome;
 import dev.hookline.common.messages.DeadReason;
 import dev.hookline.common.messages.DeliveryMessage;
-import dev.hookline.common.messages.DeliveryStatus;
 import dev.hookline.common.messages.MalformedMessageException;
 import dev.hookline.common.messages.MessageCodec;
 import dev.hookline.common.messages.Messages;
+import dev.hookline.worker.config.WorkerProperties;
 import dev.hookline.worker.delivery.Classification.CircuitSignal;
 import dev.hookline.worker.delivery.Classification.Routing;
+import dev.hookline.worker.delivery.Gate.Decision;
+import dev.hookline.worker.delivery.Router.Route;
 import dev.hookline.worker.kafka.PoisonPublisher;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -23,11 +25,14 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.stereotype.Component;
 
 /**
@@ -36,11 +41,15 @@ import org.springframework.stereotype.Component;
  * the consumer loop mark the offset done. It throws only when the worker is stopping, which leaves the record for
  * the next owner.
  *
- * <p>Steps: parse → look up the endpoint → sign and POST → classify → publish the {@link AttemptMessage}.
- *
- * <p>Still to come in M6: the gate (circuit breaker, in-flight cap, rate limit) before the POST, and the
- * {@code Router}, which publishes the retry / DLQ message. Until then a failed try is recorded (status
- * {@code retrying}) but not retried.
+ * <pre>
+ * parse ─ malformed ──────────────────────────────────────────────→ hookline.poison
+ * look up endpoint ─ deleted / disabled ──────────────────────────→ dead
+ * gate (Lua) ─ circuit open ──────────────────────────────────────→ SKIPPED_CIRCUIT_OPEN, next tier
+ *            ─ in-flight cap reached, or no token for > 1 s ──────→ hookline.deferred (no attempt recorded)
+ *            ─ no token, ≤ 1 s ─→ sleep, gate again
+ *            ─ OK ─→ sign + POST → classify → result (Lua) ──────→ Router: done / retry tier / DLQ
+ * publish AttemptMessage + routing message, wait for Kafka
+ * </pre>
  */
 @Component
 public class DeliveryProcessor {
@@ -49,32 +58,44 @@ public class DeliveryProcessor {
     private static final int IN_PLACE_RETRIES = 3;
     private static final int SNIPPET_BYTES = 256;
     private static final int MAX_ERROR_CHARS = 500;
-    private static final int LAST_TIER = 5;
 
     private final MessageCodec codec;
     private final EndpointLookup endpoints;
+    private final Gate gate;
     private final WebhookHttpClient http;
     private final ResultClassifier classifier;
+    private final Router router;
     private final ResultPublisher results;
     private final PoisonPublisher poison;
     private final Clock clock;
+    private final Duration maxGateWait;
     private final Map<AttemptOutcome, Counter> attemptsByOutcome = new EnumMap<>(AttemptOutcome.class);
+    private final Counter deferrals;
+    private final Counter gateErrors;
     private final Timer httpLatency;
 
-    public DeliveryProcessor(MessageCodec codec, EndpointLookup endpoints, WebhookHttpClient http,
-                             ResultClassifier classifier, ResultPublisher results, PoisonPublisher poison,
-                             Clock clock, MeterRegistry meters) {
+    public DeliveryProcessor(MessageCodec codec, EndpointLookup endpoints, Gate gate, WebhookHttpClient http,
+                             ResultClassifier classifier, Router router, ResultPublisher results,
+                             PoisonPublisher poison, Clock clock, WorkerProperties properties, MeterRegistry meters) {
         this.codec = codec;
         this.endpoints = endpoints;
+        this.gate = gate;
         this.http = http;
         this.classifier = classifier;
+        this.router = router;
         this.results = results;
         this.poison = poison;
         this.clock = clock;
+        this.maxGateWait = properties.endpoint().maxGateWait();
         for (AttemptOutcome outcome : AttemptOutcome.values()) {
             attemptsByOutcome.put(outcome, Counter.builder("hookline.delivery.attempts")
                     .description("Delivery tries by outcome").tag("outcome", outcome.name()).register(meters));
         }
+        this.deferrals = Counter.builder("hookline.delivery.deferred")
+                .description("Tries put off because the endpoint was at its in-flight cap or rate limit")
+                .register(meters);
+        this.gateErrors = Counter.builder("hookline.delivery.gate.errors")
+                .description("Gate or result script calls that failed (Redis unreachable)").register(meters);
         this.httpLatency = Timer.builder("hookline.delivery.http")
                 .description("Duration of webhook POSTs that got a response or failed on the network")
                 .publishPercentileHistogram().register(meters);
@@ -92,8 +113,14 @@ public class DeliveryProcessor {
         Optional<EndpointConfig> endpoint = lookUp(delivery);
         Instant startedAt = clock.instant();
         Attempt attempt = tryWithInPlaceRetries(delivery, endpoint);
+        if (attempt == null) {
+            deferrals.increment();
+            results.publish(router.defer(delivery, clock.instant()));
+            return;
+        }
         attemptsByOutcome.get(attempt.classification.outcome()).increment();
-        results.publish(toMessage(delivery, attempt, startedAt));
+        Route route = router.route(delivery, attempt.classification.routing(), clock.instant());
+        results.publish(toMessage(delivery, attempt, startedAt, route), route.next());
     }
 
     /** A cache miss while Postgres is down waits and retries; the record is never skipped (05 §1.3). */
@@ -104,13 +131,15 @@ public class DeliveryProcessor {
     }
 
     /** What one try produced. {@code http} is null when no call was made. */
-    private record Attempt(Classification classification, HttpResult http, String internalError) {
+    private record Attempt(UUID attemptId, Classification classification, HttpResult http, String internalError) {
     }
 
     /**
      * An unexpected exception is a Hookline bug. It is retried in place a few times (it may be transient), then
      * recorded as {@code INTERNAL_ERROR} and routed on, so a bug can neither loop forever nor block the partition
      * (05 §1.4).
+     *
+     * @return the try, or null if it was deferred (nothing sent, nothing to record)
      */
     private Attempt tryWithInPlaceRetries(DeliveryMessage delivery, Optional<EndpointConfig> endpoint)
             throws InterruptedException {
@@ -124,56 +153,104 @@ public class DeliveryProcessor {
                 Thread.sleep(100L << i);
             }
         }
-        return new Attempt(new Classification(AttemptOutcome.INTERNAL_ERROR, CircuitSignal.NEUTRAL,
+        return new Attempt(Ids.newV7(), new Classification(AttemptOutcome.INTERNAL_ERROR, CircuitSignal.NEUTRAL,
                 new Routing.NextTier()), null, describe(last));
     }
 
-    private Attempt tryOnce(DeliveryMessage delivery, Optional<EndpointConfig> found) {
+    private Attempt tryOnce(DeliveryMessage delivery, Optional<EndpointConfig> found) throws InterruptedException {
+        UUID attemptId = Ids.newV7();
         if (found.isEmpty()) {
-            return noCall(AttemptOutcome.ENDPOINT_DELETED, DeadReason.ENDPOINT_DELETED);
+            return noCall(attemptId, AttemptOutcome.ENDPOINT_DELETED, new Routing.Dead(DeadReason.ENDPOINT_DELETED));
         }
         EndpointConfig endpoint = found.get();
         if (!endpoint.active()) {
-            return noCall(AttemptOutcome.ENDPOINT_DISABLED, DeadReason.ENDPOINT_DISABLED);
+            return noCall(attemptId, AttemptOutcome.ENDPOINT_DISABLED, new Routing.Dead(DeadReason.ENDPOINT_DISABLED));
         }
+        while (true) {
+            Decision decision = acquire(endpoint, attemptId);
+            switch (decision.kind()) {
+                case OPEN -> {
+                    // Q2: a skipped try uses up its tier; the endpoint is down for that time.
+                    return noCall(attemptId, AttemptOutcome.SKIPPED_CIRCUIT_OPEN, new Routing.NextTier());
+                }
+                case DEFER -> {
+                    return null;
+                }
+                case WAIT -> {
+                    if (decision.millis() > maxGateWait.toMillis()) {
+                        return null;
+                    }
+                    Thread.sleep(Math.max(1, decision.millis())); // cheap on a virtual thread
+                }
+                case OK, PROBE -> {
+                    return call(delivery, endpoint, attemptId);
+                }
+            }
+        }
+    }
+
+    /**
+     * The POST itself, between the gate and the result script. If a bug throws in here, the result script is
+     * skipped on purpose: the lease expires by itself (20 s), and a probe that never reports is replaced after
+     * its timeout. Reporting a made-up outcome could close a circuit that should stay open.
+     */
+    private Attempt call(DeliveryMessage delivery, EndpointConfig endpoint, UUID attemptId) {
         byte[] body = WebhookRequest.body(delivery);
         Map<String, String> headers = WebhookRequest.headers(delivery, endpoint.secret(), body, clock.instant());
         HttpResult result = http.post(endpoint.url(), headers, body);
         httpLatency.record(Duration.ofMillis(result.latencyMs()));
-        return new Attempt(classifier.classify(result, clock.instant()), result, null);
+        Classification classification = classifier.classify(result, clock.instant());
+        release(endpoint, attemptId, classification.circuit());
+        return new Attempt(attemptId, classification, result, null);
     }
 
-    private static Attempt noCall(AttemptOutcome outcome, DeadReason reason) {
-        return new Attempt(new Classification(outcome, CircuitSignal.NONE, new Routing.Dead(reason)), null, null);
-    }
-
-    private AttemptMessage toMessage(DeliveryMessage delivery, Attempt attempt, Instant startedAt) {
-        DeliveryStatus status;
-        DeadReason deadReason = null;
-        switch (attempt.classification.routing()) {
-            case Routing.Done done -> status = DeliveryStatus.SUCCEEDED;
-            case Routing.Dead dead -> {
-                status = DeliveryStatus.DEAD;
-                deadReason = dead.reason();
+    /**
+     * Fail closed (05 §1.2): no Redis, no call. Waits with backoff, 100 ms up to 2 s, until Redis is back. Only
+     * "can't reach Redis" is waited out; any other error (e.g. a script bug) is a bug and goes the in-place-retry
+     * way.
+     */
+    private Decision acquire(EndpointConfig endpoint, UUID attemptId) throws InterruptedException {
+        long backoffMs = 100;
+        while (true) {
+            try {
+                return gate.acquire(endpoint.id(), endpoint.rateLimitPerSec(), attemptId);
+            } catch (RedisConnectionFailureException | QueryTimeoutException e) {
+                gateErrors.increment();
+                log.warn("Gate for endpoint {} failed, retrying in {} ms: {}", endpoint.id(), backoffMs,
+                        e.getMessage());
+                Thread.sleep(backoffMs);
+                backoffMs = Math.min(backoffMs * 2, 2_000);
             }
-            // M6: the Router decides the next tier and publishes it. Until then the status says what will happen.
-            case Routing.NextTier next -> {
-                status = delivery.tier() >= LAST_TIER ? DeliveryStatus.DEAD : DeliveryStatus.RETRYING;
-                deadReason = delivery.tier() >= LAST_TIER ? DeadReason.EXHAUSTED : null;
-            }
-            case Routing.RetryAfter later -> status = DeliveryStatus.RETRYING;
         }
+    }
+
+    /** Errors are ignored (05 §1.2): the lease expires on its own, and one missed circuit update is harmless. */
+    private void release(EndpointConfig endpoint, UUID attemptId, CircuitSignal signal) {
+        try {
+            gate.release(endpoint.id(), attemptId, signal);
+        } catch (DataAccessException e) {
+            gateErrors.increment();
+            log.warn("Result script for endpoint {} failed (ignored): {}", endpoint.id(), e.getMessage());
+        }
+    }
+
+    private static Attempt noCall(UUID attemptId, AttemptOutcome outcome, Routing routing) {
+        return new Attempt(attemptId, new Classification(outcome, CircuitSignal.NONE, routing), null, null);
+    }
+
+    private static AttemptMessage toMessage(DeliveryMessage delivery, Attempt attempt, Instant startedAt,
+                                            Route route) {
         HttpResult http = attempt.http;
         String error = attempt.internalError != null ? attempt.internalError
                 : http != null && http.failure() != null ? describe(http.failure()) : null;
-        return new AttemptMessage(Messages.VERSION, Ids.newV7(), delivery.deliveryId(), delivery.eventId(),
+        return new AttemptMessage(Messages.VERSION, attempt.attemptId, delivery.deliveryId(), delivery.eventId(),
                 delivery.tenantId(), delivery.appId(), delivery.endpointId(), delivery.eventCreatedAt(),
                 delivery.replayNo(), delivery.attemptNo(), attempt.classification.outcome(),
                 http == null ? null : http.statusCode(),
                 http == null ? null : http.latencyMs(),
                 error,
                 http == null ? null : snippet(http.bodyPrefix()),
-                startedAt, status, null, deadReason);
+                startedAt, route.status(), route.nextAttemptAt(), route.deadReason());
     }
 
     /** First 256 bytes as text. NUL is removed: Postgres rejects it in text columns, which would stall history. */

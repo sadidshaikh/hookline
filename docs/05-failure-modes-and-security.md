@@ -29,7 +29,9 @@ The rule behind every answer: **never lose an accepted event (NFR-1). When in do
 | Delivery gate (circuit, rate limit, in-flight cap) | **Fail closed:** the record waits on its virtual thread and retries the gate with backoff (100 ms → 2 s). Windows fill, partitions pause, the backlog stays in Kafka. | Without the gate there is no rate limit and no circuit, so receivers could be flooded the moment Redis blips. Waiting loses nothing, and Redis restarts in seconds. |
 | Result script (after the HTTP call) | Ignore the error and carry on publishing the outcome | The lease expires on its own after 20 s; one missed circuit update is harmless. |
 
-Detected by: Redis health check, gate error counter.
+Detected by: Redis health check, gate error counter (`hookline.delivery.gate.errors`).
+
+Seen in M6: with Redis frozen for 12 s, the worker made no calls (40 gate errors, 5 deliveries waiting) and delivered all 5 within seconds of it returning. Redis has no persistence, so a restart forgets circuits, leases and buckets: every circuit starts closed and every bucket full. Accepted: that state rebuilds within seconds of real traffic.
 
 ### 1.3 PostgreSQL
 
@@ -41,6 +43,8 @@ Detected by: Redis health check, gate error counter.
 | History writer | Stops writing; retries the batch with backoff, without limit | The backlog waits in Kafka (7-day retention) and drains when Postgres returns. |
 
 Detected by: Postgres health check, history-writer lag.
+
+Seen in M6: with Postgres stopped, 5 new events for a known app were accepted, fanned out and delivered from the caches; the history writer wrote all rows after Postgres came back.
 
 ### 1.4 Hookline's own processes
 

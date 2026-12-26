@@ -60,8 +60,8 @@ One service plays thousands of merchants. The URL path picks the behaviour:
 For every request it:
 
 1. Looks up the endpoint's secret (the seed script stores them in the receiver's own Redis) and **verifies the signature**. Failures are counted.
-2. Records the `webhook-id`: `SADD` returns 1 for new, 0 for duplicate. Counters: `unique`, `duplicate`, `bad_signature`.
-3. Records **end-to-end latency per mode**: receive time minus the event's `timestamp` in the body. This is how NFR-4 is measured: healthy (`/ok`) latency is compared between runs with and without broken endpoints.
+2. Records the `webhook-id` **when it answers 2xx** (the receiver accepted the webhook): `SADD` returns 1 for new, 0 for duplicate. Counters: `unique`, `duplicate`, `bad_signature`. So `duplicate` counts re-deliveries of something already accepted; retries after a 5xx are not duplicates. Each response also bumps a `<mode>.<status>` counter (e.g. `flaky.500`).
+3. (M8) Records **end-to-end latency per mode**: receive time minus the event's `timestamp` in the body. This is how NFR-4 is measured: healthy (`/ok`) latency is compared between runs with and without broken endpoints.
 
 It uses its own Redis, so receiver bookkeeping doesn't load Hookline's Redis. Locally that is database 1 of the compose Redis; the benchmark gives it a separate Redis server.
 

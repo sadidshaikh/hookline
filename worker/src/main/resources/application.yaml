@@ -12,6 +12,13 @@ spring:
       connection-timeout: 3000   # milliseconds
   kafka:
     bootstrap-servers: localhost:9094
+  data:
+    redis:
+      host: localhost
+      port: ${HOOKLINE_REDIS_PORT:6379}
+      # The gate fails closed (05 §1.2): a short timeout turns a Redis outage into a quick, retried wait.
+      timeout: 500ms
+      connect-timeout: 500ms
 
 server:
   port: 8081
@@ -30,6 +37,21 @@ hookline:
       window: 1000              # per partition: polled but not committable before pausing (04-LLD §4.3)
       total-timeout: 15s        # whole POST, including a slow body
       connect-timeout: 5s
+  retry:
+    delays: [30s, 5m, 30m, 2h, 5h]   # tiers 1..5 (04-LLD §4.1); profile fast-retries shortens them
+    jitter-max: 0.10                 # up to 10% later, never earlier
+  deferred:
+    delay: 5s
+  endpoint:
+    inflight-cap: 25                 # calls to one endpoint at once, across all workers
+    burst-seconds: 2                 # token bucket size = 2 s of the endpoint's rate (100 at 50/s)
+    lease-ttl: 20s
+    max-gate-wait: 1s                # a longer token wait goes to hookline.deferred
+  circuit:
+    failure-threshold: 10
+    open-base: 60s
+    open-max: 30m
+    probe-timeout: 20s
   cache:
     endpoint-refresh: 30s
   ssrf:

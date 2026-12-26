@@ -12,7 +12,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 /**
- * endpointId → URL, secret and status, for the delivery engine. Same rules as the fan-out cache
+ * endpointId → URL, secret, status and rate limit, for the delivery engine. Same rules as the fan-out cache
  * ({@link StaleOnErrorCache}): at most 30 s old while Postgres is up, the last good value kept if it is down.
  *
  * <p>A deleted endpoint is cached as empty, which the processor turns into outcome {@code ENDPOINT_DELETED}.
@@ -34,10 +34,11 @@ public class EndpointLookup {
     }
 
     private static Optional<EndpointConfig> load(JdbcClient jdbc, UUID id) {
-        return jdbc.sql("select url, secret, status from endpoints where id = ?")
+        return jdbc.sql("select url, secret, status, rate_limit_per_sec from endpoints where id = ?")
                 .param(id)
                 .query((rs, n) -> new EndpointConfig(id, URI.create(rs.getString("url")),
-                        WebhookSecret.parse(rs.getString("secret")), "active".equals(rs.getString("status"))))
+                        WebhookSecret.parse(rs.getString("secret")), "active".equals(rs.getString("status")),
+                        rs.getInt("rate_limit_per_sec")))
                 .optional();
     }
 }

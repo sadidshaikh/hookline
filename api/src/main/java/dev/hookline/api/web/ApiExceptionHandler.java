@@ -1,6 +1,7 @@
 package dev.hookline.api.web;
 
 import dev.hookline.api.ingest.IngestExceptions;
+import dev.hookline.api.replay.ReplayService;
 import dev.hookline.common.ssrf.InvalidEndpointUrlException;
 import jakarta.validation.ConstraintViolationException;
 import java.util.List;
@@ -94,6 +95,13 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     ResponseEntity<ProblemDetail> publishFailed(IngestExceptions.PublishFailed e) {
         // The cause says why Kafka failed; the payload is never logged.
         log.warn("Event not stored: {}", e.getCause() == null ? "unknown" : e.getCause().toString());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, "1")
+                .body(Problems.of(HttpStatus.SERVICE_UNAVAILABLE, "unavailable", "Service unavailable", e.getMessage()));
+    }
+
+    @ExceptionHandler(ReplayService.ReplayFailed.class)
+    ResponseEntity<ProblemDetail> replayFailed(ReplayService.ReplayFailed e) {
+        log.warn("Replay not fully queued: {}", e.getCause() == null ? "unknown" : e.getCause().toString());
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, "1")
                 .body(Problems.of(HttpStatus.SERVICE_UNAVAILABLE, "unavailable", "Service unavailable", e.getMessage()));
     }

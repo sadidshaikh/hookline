@@ -15,6 +15,17 @@ public final class Topics {
     public static final String ATTEMPTS = "hookline.attempts";
     public static final String POISON = "hookline.poison";
 
+    /** Highest retry tier; "next tier" after it means dead ({@code exhausted}). */
+    public static final int LAST_TIER = 5;
+
     private Topics() {
+    }
+
+    /** The retry topic for a tier, 1..5 (04-LLD §4.1). */
+    public static String retry(int tier) {
+        if (tier < 1 || tier > LAST_TIER) {
+            throw new IllegalArgumentException("retry tier must be 1.." + LAST_TIER + ": " + tier);
+        }
+        return "hookline.retry." + tier;
     }
 }

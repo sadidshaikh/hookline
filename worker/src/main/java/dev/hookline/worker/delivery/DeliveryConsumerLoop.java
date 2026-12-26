@@ -37,9 +37,12 @@ import org.slf4j.LoggerFactory;
  * <pre>
  * loop:
  *   poll(100 ms)                 (also runs rebalance callbacks and commit callbacks, on this thread)
- *   for each record: tracker.started → submit to a virtual thread
+ *   for each partition, records in order:
+ *     not due yet → seek back to it, pause the partition until its due time, skip the rest of the partition
+ *     else        → tracker.started → submit to a virtual thread
  *   drain completions → tracker.done
  *   window: pause partitions with ≥ W pending, resume at ≤ W/2
+ *   resume partitions whose due time has come
  *   every 1 s: commitAsync(committable offsets)
  * </pre>
  *
@@ -47,7 +50,8 @@ import org.slf4j.LoggerFactory;
  * the results are confirmed by Kafka. A crash anywhere re-reads from the last commit: duplicates are possible
  * (same {@code webhook-id}), loss is not.
  *
- * <p>Not here yet: the due-time gate for retry topics (M6). This loop reads {@code hookline.deliveries} only.
+ * <p><b>Waiting is pausing, never sleeping.</b> A partition waiting for a due time (retry tiers wait up to 5 h) or
+ * for its window is paused, and {@code poll()} keeps running, so the consumer stays in its group.
  */
 public final class DeliveryConsumerLoop implements Runnable {
 
@@ -99,8 +103,12 @@ public final class DeliveryConsumerLoop implements Runnable {
             consumer.subscribe(topics, new Rebalance());
             while (running) {
                 ConsumerRecords<String, byte[]> records = consumer.poll(POLL_TIMEOUT);
+                long now = System.currentTimeMillis();
                 for (TopicPartition partition : records.partitions()) {
                     for (ConsumerRecord<String, byte[]> record : records.records(partition)) {
+                        if (!dueOrPaused(partition, record, now)) {
+                            break; // the rest of this partition waits behind this record
+                        }
                         dispatch(partition, record);
                     }
                 }
@@ -119,6 +127,30 @@ public final class DeliveryConsumerLoop implements Runnable {
             shutdown();
             finished.countDown();
         }
+    }
+
+    /**
+     * Due-time gate for the retry and deferred topics. A record that isn't due yet stops its partition:
+     * <ol>
+     *   <li>{@code seek} back to it, so the next fetch of this partition starts there again (the records already
+     *       fetched behind it are dropped, not lost);</li>
+     *   <li>pause the partition until its due time ({@link PartitionPauser.Reason#NOT_DUE}); {@code resumeDue}
+     *       lifts that on a later iteration, at most one poll (100 ms) late.</li>
+     * </ol>
+     * Stopping the whole partition is right because each topic has one fixed delay: records behind this one were
+     * written later, so they are due at about the same time or later (jitter can put one up to 10% ahead; it then
+     * runs up to 10% late, never early). Records on {@code hookline.deliveries} have no due time.
+     *
+     * @return true if the record may run now
+     */
+    private boolean dueOrPaused(TopicPartition partition, ConsumerRecord<String, byte[]> record, long now) {
+        long dueAt = DueTime.of(record);
+        if (dueAt <= now) {
+            return true;
+        }
+        consumer.seek(partition, record.offset());
+        pauser.pauseUntil(partition, dueAt);
+        return false;
     }
 
     private void dispatch(TopicPartition partition, ConsumerRecord<String, byte[]> record) {

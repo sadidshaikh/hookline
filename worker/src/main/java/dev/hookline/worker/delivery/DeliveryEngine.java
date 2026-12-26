@@ -33,6 +33,10 @@ public class DeliveryEngine implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(DeliveryEngine.class);
 
+    /** One consumer group reads the first tries, every retry tier and the deferred topic (04-LLD §4). */
+    private static final List<String> TOPICS = List.of(Topics.DELIVERIES, Topics.retry(1), Topics.retry(2),
+            Topics.retry(3), Topics.retry(4), Topics.retry(5), Topics.DEFERRED);
+
     private final String bootstrapServers;
     private final WorkerProperties.Delivery config;
     private final DeliveryProcessor processor;
@@ -69,13 +73,13 @@ public class DeliveryEngine implements SmartLifecycle {
         workers = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("delivery-", 0).factory());
         for (int i = 0; i < config.consumers(); i++) {
             String name = "delivery-" + i;
-            DeliveryConsumerLoop loop = new DeliveryConsumerLoop(name, newConsumer(i), List.of(Topics.DELIVERIES),
+            DeliveryConsumerLoop loop = new DeliveryConsumerLoop(name, newConsumer(i), TOPICS,
                     processor::process, workers, config.window(), config.commitInterval(), config.shutdownGrace());
             loops.add(loop);
             Thread.ofPlatform().name(name).start(loop);
         }
         running = true;
-        log.info("Delivery engine started with {} consumers", config.consumers());
+        log.info("Delivery engine started with {} consumers on {}", config.consumers(), TOPICS);
     }
 
     @Override

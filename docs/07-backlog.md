@@ -78,14 +78,16 @@ Status: done. One curl → verified signed POST → `succeeded` row. 3,000 event
 
 ## M6 — Reliability (L, the core of the project)
 
-- [ ] ★ Retry tiers: due-time gate with pause/resume (`PartitionPauser`), `RetrySchedule`, jitter, fast mode
-- [ ] `hookline.deferred`, DLQ, dead reasons
-- [ ] ★ Gate and result Lua scripts: circuit breaker, in-flight leases, token bucket
-- [ ] 429 and 410 handling; endpoint auto-disable on 410
-- [ ] ★ Rebalance handling and graceful shutdown
-- [ ] Replay: single and bulk
-- [ ] Redis-down and Postgres-down behaviour from 05
-- [ ] All `mock-receiver` modes
+- [x] ★ Retry tiers: due-time gate with pause/resume (`PartitionPauser`), `RetrySchedule`, jitter, fast mode
+- [x] `hookline.deferred`, DLQ, dead reasons
+- [x] ★ Gate and result Lua scripts: circuit breaker, in-flight leases, token bucket
+- [x] 429 and 410 handling; endpoint auto-disable on 410
+- [x] ★ Rebalance handling and graceful shutdown
+- [x] Replay: single and bulk
+- [x] Redis-down and Postgres-down behaviour from 05
+- [x] All `mock-receiver` modes
+
+Status: built and checked by hand on the local stack in fast mode (`local,fast-retries`), one endpoint per receiver mode. Every classification row was seen in Postgres except `INTERNAL_ERROR` (needs a real bug; the code path is the M5 one): 2xx; 410 → dead `gone` + endpoint disabled; 429 → one tier up per round, all delivered; 401 → `CLIENT_ERROR` ×6 → dead `exhausted`; 503 ×6 → `exhausted`; hang → `TIMEOUT` at 15.0 s ×6; connection refused → `NETWORK_ERROR`; endpoint disabled / deleted at delivery time (via replay) → dead. Gaps between tries never shorter than the tier delay. Circuit: opened at exactly the 10th failure, later tries `SKIPPED_CIRCUIT_OPEN` without a call, one half-open probe closed it. Bulkhead: 40 events to a 3 s endpoint never had more than 25 in flight; 30 deferrals; all 40 delivered with one attempt each. Replay: 202 / 409 / 404, bulk of 12 all delivered. Redis frozen → no calls, then all delivered; Postgres stopped → delivered from caches, history caught up. SIGTERM with calls in flight → stopped in 15 s, 0 duplicates after restart. **Not done: the automated integration tests the done-when asks for** (one per classification row); they need the owner's go-ahead.
 
 **Done when:** every row of the classification table (04-LLD §4.6) has a passing integration test.
 

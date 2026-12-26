@@ -1,0 +1,7 @@
+# Fast retries for tests and demos (04-LLD §4.1): the whole retry ladder takes ~40 s instead of ~7.5 h.
+# Combine with other profiles: --spring.profiles.active=local,fast-retries
+hookline:
+  retry:
+    delays: [1s, 2s, 5s, 10s, 20s]
+  deferred:
+    delay: 1s

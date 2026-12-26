@@ -10,10 +10,10 @@ import java.time.Duration;
  */
 public record Classification(AttemptOutcome outcome, CircuitSignal circuit, Routing routing) {
 
-    /** How the try counts for the circuit breaker (used from M6). */
+    /** How the try counts for the circuit breaker; {@code NONE} = no call was made. */
     public enum CircuitSignal { SUCCESS, FAILURE, NEUTRAL, NONE }
 
-    /** Where the delivery goes next. The {@code Router} turns this into a Kafka message (M6). */
+    /** Where the delivery goes next. The {@link Router} turns this into a Kafka message. */
     public sealed interface Routing {
         /** Delivered; nothing more to do. */
         record Done() implements Routing {}

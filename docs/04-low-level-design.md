@@ -149,7 +149,8 @@ The core of the project. It reads `hookline.deliveries`, `hookline.retry.1…5` 
 - Six tries over about 7.5 hours (FR-9).
 - **Jitter:** each `dueAt` gets a random +0–10% of the tier's delay. It is only added, never subtracted, and kept small, because records in a partition are processed in order: a record can be held behind an earlier one for at most the jitter window (it may run up to 10% late, never early).
 - **Fast mode** (profile `fast-retries`): 1 s, 2 s, 5 s, 10 s, 20 s, deferred 1 s.
-- **429 with `Retry-After`:** the delivery goes to the smallest tier whose delay is at least `Retry-After` (capped at tier 5), so every topic keeps a single fixed delay.
+- **429 with `Retry-After`:** the delivery goes to the smallest tier whose delay is at least `Retry-After` (capped at tier 5), so every topic keeps a single fixed delay. **The tier never goes down:** the next tier is `max(tier + 1, that tier)`, so a receiver that answers "429, retry after 1 s" forever still ends after six tries (FR-9). Without `Retry-After` it is the next tier.
+- **Lateness:** a try runs at or after its due time, never before. Measured in fast mode: up to ~1 s late on the first tier (a paused partition is fetched again only on the next fetch round), well under the jitter on longer tiers.
 
 ### 4.2 Why a hand-written consumer loop
 
@@ -176,6 +177,7 @@ loop:
   every 1 s: consumer.commitAsync(tracker.committableOffsets())
 ```
 
+- **Due time in a header.** Retry and deferred messages carry `dueAt` in the body and again in a Kafka header (`hookline-due-at`, 8-byte epoch ms), so the loop thread checks due times without parsing JSON.
 - **One loop thread owns the consumer, the tracker and the pauser.** Worker threads report a finished record on a queue that the loop drains, so none of them needs a lock.
 - **Never sleep instead of polling.** Pausing a partition still lets `poll()` run, so the consumer stays in the group. Sleeping past `max.poll.interval.ms` would trigger a rebalance.
 - **Offset tracker.** Per partition, a sorted set of offsets still in flight. The committable offset is the smallest in-flight offset, or (if none) the highest seen + 1. A slow record holds back the *commit*, not the *work*: later records are sent to receivers immediately.
@@ -204,7 +206,9 @@ flowchart TD
     P --> DONE[tracker.done offset]
 ```
 
-An offset is marked done **only after** Kafka has confirmed the attempt record and the routing message. A crash at any earlier point means the record is read again and retried: nothing is lost, and the worst case is a duplicate POST with the same `webhook-id`.
+An offset is marked done **only after** Kafka has confirmed the attempt record and the routing message. The two sends are not one transaction (that would cost a transaction per record); on a failure only the unconfirmed one is sent again. A send that timed out but did land is duplicated: a second attempt row is absorbed by its key, a second routing message runs the delivery twice with the same `webhook-id`.
+
+Dead deliveries of every reason (not only `exhausted`) are copied to `hookline.dlq` with their `deadReason`, for inspection and the DLQ-rate alert. Replay reads Postgres, not the DLQ. A crash at any earlier point means the record is read again and retried: nothing is lost, and the worst case is a duplicate POST with the same `webhook-id`.
 
 ### 4.5 Gate and circuit breaker (Redis Lua)
 
@@ -219,7 +223,14 @@ An offset is marked done **only after** Kafka has confirmed the attempt record a
 3. **Token bucket** (`ep:{id}:rl`): refill `tokens = min(burst, tokens + elapsed × rate)`; if `tokens < 1` → undo the lease, return `WAIT(ms)`; else `tokens -= 1`.
 4. Return `OK`.
 
+Implementation note (M6): the script decides all three checks first and writes only if all pass, so a refused call takes no lease, no token and no probe slot. Same result as "undo the lease", with nothing to undo. Scripts: `worker/src/main/resources/lua/gate.lua` and `result.lua`.
+
 **Result script** (after the call): remove the lease; update the circuit with `SUCCESS`, `FAILURE` or `NEUTRAL` (§4.6).
+
+- In `half_open`, only the probe's own result counts. A `NEUTRAL` probe result (4xx, 429, 410: the receiver answered) closes the circuit but keeps `open_count`, so a relapse opens for longer.
+- In `open`, results are ignored: they come from calls that started before it opened.
+- If Hookline itself throws during the call (a bug), the result script is skipped: the lease expires after 20 s and a silent probe is replaced after its 20 s `probe_until`. Reporting a made-up outcome could close a circuit that should stay open.
+- Fail closed applies to "Redis unreachable" (connection failure, timeout). Any other gate error is a bug and takes the in-place-retry path (05 §1.4).
 
 ```mermaid
 stateDiagram-v2
@@ -323,6 +334,8 @@ stateDiagram-v2
 - **One delivery** (`POST /v1/deliveries/{id}/replay`): allowed when the status is `succeeded` or `dead`, otherwise `409`. `api` reads the delivery and its event payload from Postgres and publishes a `DeliveryMessage` with `replayNo + 1`, `attemptNo = attempt_count + 1`, `tier` 0 to `hookline.deliveries`. Returns `202`.
 - **Bulk** (`POST /v1/endpoints/{id}/replay?since=…`): pages through the endpoint's `dead` deliveries since `since` (index `deliveries_endpoint_status`), publishing each, up to 10,000 per call. Returns `202 {"replayed": n, "nextCursor": …}`.
 - The `webhook-id` stays the same, which is correct: a dead delivery never reached the receiver, and a replayed success is an intentional re-send.
+- Bulk replay pages by delivery id (the cursor), since delivery ids are not time-ordered; the `(endpoint_id, status, created_at)` index finds the rows. All messages of a call are sent, then awaited; if any fails the call returns `503` and the client repeats it.
+- Not guarded against double submits: two replays before the history writer updates the row both publish the same `replayNo`. The copies share a `webhook-id` (the receiver drops one) and collapse into one row.
 
 ## 7. Code structure
 
@@ -348,10 +361,14 @@ The classes you should write or review line by line yourself: `OffsetTracker`, `
 | `hookline.retry.jitter-max` | 10% |
 | `hookline.deferred.delay` | 5s |
 | `hookline.http.connect-timeout` / `response-timeout` | 5s / 15s |
-| `hookline.endpoint.default-rate-limit` / `burst` | 50/s / 100 |
+| Endpoint rate limit | `endpoints.rate_limit_per_sec`, default 50/s |
+| `hookline.endpoint.burst-seconds` | 2 (bucket = 2 s of the endpoint's rate: 100 at 50/s) |
 | `hookline.endpoint.inflight-cap` | 25 |
+| `hookline.endpoint.lease-ttl` | 20s |
+| `hookline.endpoint.max-gate-wait` | 1s (a longer token wait goes to `deferred`) |
 | `hookline.circuit.failure-threshold` | 10 |
 | `hookline.circuit.open-base` / `open-max` | 60s / 30m |
+| `hookline.circuit.probe-timeout` | 20s |
 | `hookline.worker.delivery.consumers` | 4 |
 | `hookline.worker.delivery.window` | 1000 |
 | `hookline.worker.shutdown-grace` | 20s |

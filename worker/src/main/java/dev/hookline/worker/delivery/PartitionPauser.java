@@ -17,7 +17,7 @@ import org.apache.kafka.common.TopicPartition;
  * <p>Two independent reasons can pause the same partition:
  * <ul>
  *   <li>{@link Reason#WINDOW_FULL}: too many records polled but not committable (backpressure).</li>
- *   <li>{@link Reason#NOT_DUE}: the next record's {@code dueAt} is in the future (retry topics, M6).</li>
+ *   <li>{@link Reason#NOT_DUE}: the next record's {@code dueAt} is in the future (retry and deferred topics).</li>
  * </ul>
  * A partition resumes only when <i>no</i> reason is left. Without this bookkeeping, the window code could resume a
  * partition that is still waiting for its due time, or the reverse.

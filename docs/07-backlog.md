@@ -103,7 +103,7 @@ Status: built and checked by hand on the local stack in fast mode (`local,fast-r
 **Status: done.** Metrics, alert rules and logs are described in 05 §2.1. Checked on a live run (api, worker with `fast-retries`, mock-receiver; 20 events/s for 4 min to five endpoints: ok, slow, flaky, down, gone):
 - every dashboard panel showed data; all 10 alert rules loaded, and `RedisDown`, `IngestSlow` and `DeadDeliveriesSpiking` went pending or firing when they should;
 - kafka-exporter v1.9.0 works with Kafka 4.3 (after start-up); JSON log lines carry the three ids;
-- the run found a lease leak in `gate.lua` when Redis replies time out (04 §4.5, "Fix found in M7"). Fixed; the 24 M6 integration tests still pass.
+- the run found a lease leak in `gate.lua` when Redis replies time out (04 §4.5, "Fix found in M7"). Fixed, with three tests in `GateScriptIntegrationTest` for a re-run of the same attempt (at the cap, token bucket, probe); each fails without the fix. All 27 worker integration tests pass.
 
 The laptop was heavily loaded by other programs during the run (load average 100–230 on 8 cores), so its latencies are not benchmark numbers; those come from M8 runs recorded in `BENCHMARKS.md`.
 

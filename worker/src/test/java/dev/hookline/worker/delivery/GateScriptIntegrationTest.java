@@ -230,6 +230,54 @@ class GateScriptIntegrationTest {
         assertThat(limited.acquire(endpoint, 2, Ids.newV7()).kind()).isEqualTo(Kind.WAIT);
     }
 
+    // ---------- same attempt again (the worker re-runs the gate when Redis's reply timed out) ----------
+
+    @Test
+    void aReRunAtTheCapRepeatsOkInsteadOfDeferringOnItsOwnLease() {
+        UUID endpoint = Ids.newV7();
+        assertThat(acquire(endpoint, Ids.newV7()).kind()).isEqualTo(Kind.OK);
+        assertThat(acquire(endpoint, Ids.newV7()).kind()).isEqualTo(Kind.OK);
+        UUID last = Ids.newV7();
+        assertThat(acquire(endpoint, last).kind()).isEqualTo(Kind.OK); // its reply "timed out"
+
+        assertThat(acquire(endpoint, last).kind()).as("re-run of the attempt holding the 3rd lease")
+                .isEqualTo(Kind.OK);
+        assertThat(inflight(endpoint)).as("still one lease per attempt").isEqualTo(3);
+
+        gate.release(endpoint, last, CircuitSignal.SUCCESS);
+        assertThat(inflight(endpoint)).as("the re-run's call frees its lease").isEqualTo(2);
+    }
+
+    @Test
+    void aReRunTakesNoSecondToken() {
+        Gate limited = gate(100, 2); // rate 2/s, burst 4
+        UUID endpoint = Ids.newV7();
+        UUID attempt = Ids.newV7();
+        for (int i = 0; i < 4; i++) {
+            assertThat(limited.acquire(endpoint, 2, attempt).kind()).as("run %d of the same attempt", i)
+                    .isEqualTo(Kind.OK);
+        }
+
+        for (int i = 0; i < 3; i++) {
+            assertThat(limited.acquire(endpoint, 2, Ids.newV7()).kind()).as("new attempt %d", i).isEqualTo(Kind.OK);
+        }
+        assertThat(limited.acquire(endpoint, 2, Ids.newV7()).kind()).as("burst used up").isEqualTo(Kind.WAIT);
+    }
+
+    @Test
+    void aReRunOfTheProbeIsStillTheProbe() throws InterruptedException {
+        UUID endpoint = open();
+        Thread.sleep(550);
+        UUID probe = Ids.newV7();
+        assertThat(acquire(endpoint, probe).kind()).isEqualTo(Kind.PROBE);
+
+        assertThat(acquire(endpoint, probe).kind()).as("re-run of the probe").isEqualTo(Kind.PROBE);
+        assertThat(acquire(endpoint, Ids.newV7()).kind()).as("anyone else").isEqualTo(Kind.OPEN);
+
+        gate.release(endpoint, probe, CircuitSignal.SUCCESS);
+        assertThat(state(endpoint)).isEqualTo("closed");
+    }
+
     /** Three failures in a row: the circuit is open for 500 ms. */
     private static UUID open() {
         UUID endpoint = Ids.newV7();

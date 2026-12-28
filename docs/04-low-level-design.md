@@ -225,7 +225,9 @@ Dead deliveries of every reason (not only `exhausted`) are copied to `hookline.d
 
 Implementation note (M6): the script decides all three checks first and writes only if all pass, so a refused call takes no lease, no token and no probe slot. Same result as "undo the lease", with nothing to undo. Scripts: `worker/src/main/resources/lua/gate.lua` and `result.lua`.
 
-**Result script** (after the call): remove the lease; update the circuit with `SUCCESS`, `FAILURE` or `NEUTRAL` (§4.6).
+Fix found in M7 (step 0): the worker re-runs the gate script with the **same `attemptId`** when Redis doesn't answer in time. The first run may still have completed inside Redis and taken the lease. Without a check, the re-run counted that lease against the cap, could answer `DEFER`, and the lease then stayed taken for 20 s with no call behind it. Under load (many client timeouts) these leases filled the cap and nearly everything was deferred, which made more Redis calls and more timeouts. The script now first drops expired leases and, if `attemptId` already holds one, answers `OK` again (or `OK` as the probe if it is the probe) without taking a second token. Seen on the live M7 run: before the fix one endpoint sat at 25/25 leases while needing about 6; after it, every lease was free when the run ended.
+
+**Result script** (after the call): remove the lease; update the circuit with `SUCCESS`, `FAILURE` or `NEUTRAL` (§4.6). It returns the state after and whether this result `opened` or `closed` the circuit; the worker counts those as `hookline.circuit.transitions{to}` (M7).
 
 - In `half_open`, only the probe's own result counts. A `NEUTRAL` probe result (4xx, 429, 410: the receiver answered) closes the circuit but keeps `open_count`, so a relapse opens for longer.
 - In `open`, results are ignored: they come from calls that started before it opened.

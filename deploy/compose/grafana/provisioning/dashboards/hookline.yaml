@@ -1,0 +1,10 @@
+# Loads the Hookline dashboard from the JSON next to this file at Grafana start-up (M7).
+apiVersion: 1
+
+providers:
+  - name: hookline
+    folder: Hookline
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/provisioning/dashboards

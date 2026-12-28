@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.RedisConnectionFailureException;
@@ -73,6 +74,8 @@ public class DeliveryProcessor {
     private final Counter deferrals;
     private final Counter gateErrors;
     private final Timer httpLatency;
+    private final Timer endToEnd;
+    private final MeterRegistry meters;
 
     public DeliveryProcessor(MessageCodec codec, EndpointLookup endpoints, Gate gate, WebhookHttpClient http,
                              ResultClassifier classifier, Router router, ResultPublisher results,
@@ -99,9 +102,22 @@ public class DeliveryProcessor {
         this.httpLatency = Timer.builder("hookline.delivery.http")
                 .description("Duration of webhook POSTs that got a response or failed on the network")
                 .publishPercentileHistogram().register(meters);
+        this.endToEnd = Timer.builder("hookline.delivery.e2e.latency")
+                .description("Event accepted → 2xx received, first tries of original deliveries only (NFR-3)")
+                .publishPercentileHistogram().serviceLevelObjectives(Duration.ofSeconds(2))
+                .register(meters);
+        this.meters = meters;
     }
 
     public void process(ConsumerRecord<String, byte[]> record) throws InterruptedException {
+        try {
+            processRecord(record);
+        } finally {
+            MDC.clear(); // virtual threads aren't reused, but the MDC must not outlive the record either way
+        }
+    }
+
+    private void processRecord(ConsumerRecord<String, byte[]> record) throws InterruptedException {
         DeliveryMessage delivery;
         try {
             delivery = codec.fromBytes(record.value(), DeliveryMessage.class);
@@ -110,6 +126,10 @@ public class DeliveryProcessor {
                     () -> poison.publish(record, e));
             return;
         }
+        // Every log line about this record carries its ids (JSON logs, M7). Never the payload or the secret.
+        MDC.put("eventId", delivery.eventId().toString());
+        MDC.put("deliveryId", delivery.deliveryId().toString());
+        MDC.put("endpointId", delivery.endpointId().toString());
         Optional<EndpointConfig> endpoint = lookUp(delivery);
         Instant startedAt = clock.instant();
         Attempt attempt = tryWithInPlaceRetries(delivery, endpoint);
@@ -121,6 +141,22 @@ public class DeliveryProcessor {
         attemptsByOutcome.get(attempt.classification.outcome()).increment();
         Route route = router.route(delivery, attempt.classification.routing(), clock.instant());
         results.publish(toMessage(delivery, attempt, startedAt, route), route.next());
+        recordResult(delivery, attempt, route);
+    }
+
+    /**
+     * Counted after Kafka confirmed the results, so a record re-run after a crash counts twice at most.
+     * End-to-end latency counts only first tries of original deliveries: a retry's latency is mostly its tier delay,
+     * and a replay's is however long ago the event happened.
+     */
+    private void recordResult(DeliveryMessage delivery, Attempt attempt, Route route) {
+        if (attempt.classification.outcome() == AttemptOutcome.SUCCEEDED && delivery.attemptNo() == 1
+                && delivery.replayNo() == 0) {
+            endToEnd.record(Duration.between(delivery.eventCreatedAt(), clock.instant()));
+        }
+        if (route.deadReason() != null) {
+            meters.counter("hookline.delivery.dead", "reason", route.deadReason().name()).increment();
+        }
     }
 
     /** A cache miss while Postgres is down waits and retries; the record is never skipped (05 §1.3). */
@@ -168,6 +204,7 @@ public class DeliveryProcessor {
         }
         while (true) {
             Decision decision = acquire(endpoint, attemptId);
+            meters.counter("hookline.delivery.gate.decisions", "decision", decision.kind().name()).increment();
             switch (decision.kind()) {
                 case OPEN -> {
                     // Q2: a skipped try uses up its tier; the endpoint is down for that time.
@@ -227,7 +264,13 @@ public class DeliveryProcessor {
     /** Errors are ignored (05 §1.2): the lease expires on its own, and one missed circuit update is harmless. */
     private void release(EndpointConfig endpoint, UUID attemptId, CircuitSignal signal) {
         try {
-            gate.release(endpoint.id(), attemptId, signal);
+            Gate.CircuitChange change = gate.release(endpoint.id(), attemptId, signal);
+            if (change != Gate.CircuitChange.NONE) {
+                meters.counter("hookline.circuit.transitions", "to",
+                        change == Gate.CircuitChange.OPENED ? "open" : "closed").increment();
+                log.info("Circuit {} for endpoint {}", change == Gate.CircuitChange.OPENED ? "opened" : "closed",
+                        endpoint.id());
+            }
         } catch (DataAccessException e) {
             gateErrors.increment();
             log.warn("Result script for endpoint {} failed (ignored): {}", endpoint.id(), e.getMessage());

@@ -81,6 +81,17 @@ public final class PartitionPauser {
         due.forEach(partition -> resume(partition, Reason.NOT_DUE));
     }
 
+    /** How many partitions are paused for {@code reason} (metrics). */
+    public int count(Reason reason) {
+        int n = 0;
+        for (Set<Reason> current : reasons.values()) {
+            if (current.contains(reason)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
     public boolean isPaused(TopicPartition partition, Reason reason) {
         Set<Reason> current = reasons.get(partition);
         return current != null && current.contains(reason);

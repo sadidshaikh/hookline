@@ -16,7 +16,7 @@
 -- KEYS[1] ep:{id}:cb   KEYS[2] ep:{id}:inflight   (see gate.lua)
 -- ARGV[1] attemptId   ARGV[2] SUCCESS|FAILURE|NEUTRAL   ARGV[3] failure threshold
 -- ARGV[4] open base ms   ARGV[5] open max ms
--- Returns the circuit state after the update.
+-- Returns {state after, change}: change is 'opened', 'closed' or 'none'. The worker counts the changes (M7 metrics).
 
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
@@ -40,7 +40,7 @@ local function open()
              'failures', 0)
   redis.call('HDEL', KEYS[1], 'probe', 'probe_until')
   redis.call('PEXPIRE', KEYS[1], KEEP_MS)
-  return 'open'
+  return {'open', 'opened'}
 end
 
 if state == 'closed' then
@@ -55,19 +55,19 @@ if state == 'closed' then
       return open()
     end
   end
-  return 'closed'
+  return {'closed', 'none'}
 end
 
 if state == 'half_open' and cb[4] == attempt then
   if signal == 'SUCCESS' then
     redis.call('DEL', KEYS[1])
-    return 'closed'
+    return {'closed', 'closed'}
   elseif signal == 'FAILURE' then
     return open()
   end
   redis.call('HSET', KEYS[1], 'state', 'closed', 'failures', 0)
   redis.call('HDEL', KEYS[1], 'probe', 'probe_until', 'open_until')
-  return 'closed'
+  return {'closed', 'closed'}
 end
 
-return state
+return {state, 'none'}

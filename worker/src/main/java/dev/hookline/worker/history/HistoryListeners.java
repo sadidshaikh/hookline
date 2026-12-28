@@ -37,18 +37,24 @@ public class HistoryListeners {
     private final HistoryRepository history;
     private final TransactionTemplate tx;
     private final PoisonPublisher poison;
+    private final HistoryLag lag;
 
     public HistoryListeners(MessageCodec codec, HistoryRepository history, TransactionTemplate tx,
-                            PoisonPublisher poison) {
+                            PoisonPublisher poison, HistoryLag lag) {
         this.codec = codec;
         this.history = history;
         this.tx = tx;
         this.poison = poison;
+        this.lag = lag;
     }
 
     @KafkaListener(id = "history-events", topics = Topics.EVENTS, groupId = "history",
             containerFactory = "historyContainerFactory")
     public void onEvents(List<ConsumerRecord<String, byte[]>> records) {
+        lag.track(records, () -> writeEvents(records));
+    }
+
+    private void writeEvents(List<ConsumerRecord<String, byte[]>> records) {
         List<EventRow> rows = parse(records, EventMessage.class, e -> new EventRow(e.eventId(), e.tenantId(),
                 e.appId(), e.eventType(), e.payload().toString(), e.idempotencyKey(), e.createdAt()));
         List<EventRow> collapsed = BatchCollapser.events(rows);
@@ -65,6 +71,10 @@ public class HistoryListeners {
     @KafkaListener(id = "history-deliveries", topics = Topics.DELIVERIES, groupId = "history",
             containerFactory = "historyContainerFactory")
     public void onDeliveries(List<ConsumerRecord<String, byte[]>> records) {
+        lag.track(records, () -> writeDeliveries(records));
+    }
+
+    private void writeDeliveries(List<ConsumerRecord<String, byte[]>> records) {
         Instant now = Instant.now();
         List<DeliveryRow> rows = parse(records, DeliveryMessage.class, d -> new DeliveryRow(d.deliveryId(),
                 d.tenantId(), d.appId(), d.eventId(), d.endpointId(), "pending", d.replayNo(), d.attemptNo() - 1,
@@ -82,6 +92,10 @@ public class HistoryListeners {
     @KafkaListener(id = "history-attempts", topics = Topics.ATTEMPTS, groupId = "history",
             containerFactory = "historyContainerFactory")
     public void onAttempts(List<ConsumerRecord<String, byte[]>> records) {
+        lag.track(records, () -> writeAttempts(records));
+    }
+
+    private void writeAttempts(List<ConsumerRecord<String, byte[]>> records) {
         List<AttemptMessage> attempts = parse(records, AttemptMessage.class, a -> a);
         if (attempts.isEmpty()) {
             return;

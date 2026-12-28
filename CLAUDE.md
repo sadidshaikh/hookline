@@ -22,6 +22,7 @@
 - Give mock-receiver an endpoint's secret (from stdin, never echoed): `… | scripts/register-receiver-secret.sh <n>`
 
 - Create a tenant (prints its API key once): `scripts/create-tenant.sh <name>`
+- Dashboard `localhost:3000` (folder Hookline, no login to view); alerts `localhost:9090/alerts`. Prometheus scrapes api/worker on 8080/8081.
 
 ## Rules
 - Tests: write test files only when the owner asks for them in that task.

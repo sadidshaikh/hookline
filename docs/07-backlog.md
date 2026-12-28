@@ -93,12 +93,19 @@ Status: built and checked by hand on the local stack in fast mode (`local,fast-r
 
 ## M7 — Observability (M)
 
-- [ ] Micrometer metrics: ingest timer, delivery outcomes by type, end-to-end latency, open circuits, DLQ rate, gate errors
-- [ ] Kafka lag and lag age (kafka-exporter)
-- [ ] One Grafana dashboard (committed as JSON); alert rules from 05 §2
-- [ ] JSON logs with `eventId`, `deliveryId`, `endpointId`; no payloads or secrets
+- [x] Micrometer metrics: ingest timer, delivery outcomes by type, end-to-end latency, open circuits, DLQ rate, gate errors
+- [x] Kafka lag and lag age (kafka-exporter)
+- [x] One Grafana dashboard (committed as JSON); alert rules from 05 §2
+- [x] JSON logs with `eventId`, `deliveryId`, `endpointId`; no payloads or secrets
 
 **Done when:** the dashboard shows a live run end to end.
+
+**Status: done.** Metrics, alert rules and logs are described in 05 §2.1. Checked on a live run (api, worker with `fast-retries`, mock-receiver; 20 events/s for 4 min to five endpoints: ok, slow, flaky, down, gone):
+- every dashboard panel showed data; all 10 alert rules loaded, and `RedisDown`, `IngestSlow` and `DeadDeliveriesSpiking` went pending or firing when they should;
+- kafka-exporter v1.9.0 works with Kafka 4.3 (after start-up); JSON log lines carry the three ids;
+- the run found a lease leak in `gate.lua` when Redis replies time out (04 §4.5, "Fix found in M7"). Fixed; the 24 M6 integration tests still pass.
+
+The laptop was heavily loaded by other programs during the run (load average 100–230 on 8 cores), so its latencies are not benchmark numbers; those come from M8 runs recorded in `BENCHMARKS.md`.
 
 ## M8 — Local load testing (M)
 

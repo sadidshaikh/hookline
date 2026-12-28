@@ -1,5 +1,11 @@
 global:
   scrape_interval: 5s
+  evaluation_interval: 15s
+
+# The alert rules from docs/05 §2. No Alertmanager locally: firing alerts show on Prometheus's Alerts page and
+# on the dashboard.
+rule_files:
+  - /etc/prometheus/alerts.yml
 
 # The services run on the host during development.
 scrape_configs:
@@ -15,3 +21,6 @@ scrape_configs:
     metrics_path: /actuator/prometheus
     static_configs:
       - targets: ["host.docker.internal:8090"]
+  - job_name: kafka-exporter
+    static_configs:
+      - targets: ["kafka-exporter:9308"]

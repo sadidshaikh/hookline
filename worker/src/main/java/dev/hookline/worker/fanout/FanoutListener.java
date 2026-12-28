@@ -12,6 +12,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.List;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -63,7 +64,12 @@ public class FanoutListener {
                 poison.publish(record, e);
                 continue;
             }
-            created += fanOut(event);
+            MDC.put("eventId", event.eventId().toString()); // log lines about this event carry its id
+            try {
+                created += fanOut(event);
+            } finally {
+                MDC.remove("eventId");
+            }
         }
         // Counted after the loop; if the transaction aborts later these are slightly high for that batch.
         deliveriesCreated.increment(created);

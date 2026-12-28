@@ -7,6 +7,7 @@ import dev.hookline.common.messages.EventMessage;
 import dev.hookline.common.messages.Messages;
 import java.time.Instant;
 import java.util.UUID;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 
 /** Accepting one event: resolve the app, run idempotency, publish (docs/04-low-level-design.md §2). */
@@ -33,12 +34,14 @@ public class IngestService {
 
         if (request.idempotencyKey() == null) {
             UUID eventId = Ids.newV7();
+            MDC.put("eventId", eventId.toString()); // on every log line of this request; MdcCleanupFilter clears it
             publisher.publish(message(eventId, tenant.id(), appId, request));
             return new Result(eventId, false);
         }
 
         // Derived from the key: a repeat that gets past Redis still produces the same eventId.
         UUID eventId = Ids.eventIdForKey(tenant.id(), appId, request.idempotencyKey());
+        MDC.put("eventId", eventId.toString());
         IdempotencyService.Begin begin =
                 idempotency.begin(tenant.id(), appId, request.idempotencyKey(), eventId, request.bodyHash());
 

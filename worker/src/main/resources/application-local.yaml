@@ -4,3 +4,8 @@ hookline:
     allowed-hosts:
       - localhost
       - mock-receiver
+# Plain text in a terminal; every other profile logs JSON.
+logging:
+  structured:
+    format:
+      console: ""

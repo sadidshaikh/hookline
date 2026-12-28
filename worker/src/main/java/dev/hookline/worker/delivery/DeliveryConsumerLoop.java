@@ -1,6 +1,7 @@
 package dev.hookline.worker.delivery;
 
 import dev.hookline.worker.delivery.PartitionPauser.Reason;
+import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -83,9 +84,24 @@ public final class DeliveryConsumerLoop implements Runnable {
     private volatile boolean running = true;
     private long lastCommitNanos = System.nanoTime();
 
+    // Metrics (M7). The loop thread computes a snapshot each iteration; the metrics scrape only reads it.
+    private final LagAge lagAge = new LagAge();
+    private final Timer retryLateness;
+    private volatile Stats stats = Stats.EMPTY;
+
+    /**
+     * What a scrape sees of this loop.
+     *
+     * @param oldestTimestamp epoch millis of the oldest unfinished first-try record ({@link LagAge}), or
+     *                        {@link Long#MAX_VALUE} if none
+     */
+    public record Stats(int inFlight, int pausedWindowFull, int pausedNotDue, long oldestTimestamp) {
+        static final Stats EMPTY = new Stats(0, 0, 0, Long.MAX_VALUE);
+    }
+
     public DeliveryConsumerLoop(String name, Consumer<String, byte[]> consumer, Collection<String> topics,
                                 RecordHandler handler, ExecutorService workers, int window,
-                                Duration commitInterval, Duration grace) {
+                                Duration commitInterval, Duration grace, Timer retryLateness) {
         this.name = name;
         this.consumer = consumer;
         this.topics = topics;
@@ -95,6 +111,7 @@ public final class DeliveryConsumerLoop implements Runnable {
         this.commitInterval = commitInterval;
         this.grace = grace;
         this.pauser = new PartitionPauser(consumer);
+        this.retryLateness = retryLateness;
     }
 
     @Override
@@ -106,16 +123,19 @@ public final class DeliveryConsumerLoop implements Runnable {
                 long now = System.currentTimeMillis();
                 for (TopicPartition partition : records.partitions()) {
                     for (ConsumerRecord<String, byte[]> record : records.records(partition)) {
-                        if (!dueOrPaused(partition, record, now)) {
+                        long dueAt = DueTime.of(record);
+                        if (dueAt > now) {
+                            waitUntilDue(partition, record, dueAt);
                             break; // the rest of this partition waits behind this record
                         }
-                        dispatch(partition, record);
+                        dispatch(partition, record, dueAt, now);
                     }
                 }
                 drainCompletions();
                 applyWindow();
                 pauser.resumeDue(System.currentTimeMillis());
                 commitIfDue();
+                publishStats();
             }
         } catch (WakeupException e) {
             if (running) {
@@ -140,22 +160,21 @@ public final class DeliveryConsumerLoop implements Runnable {
      * Stopping the whole partition is right because each topic has one fixed delay: records behind this one were
      * written later, so they are due at about the same time or later (jitter can put one up to 10% ahead; it then
      * runs up to 10% late, never early). Records on {@code hookline.deliveries} have no due time.
-     *
-     * @return true if the record may run now
      */
-    private boolean dueOrPaused(TopicPartition partition, ConsumerRecord<String, byte[]> record, long now) {
-        long dueAt = DueTime.of(record);
-        if (dueAt <= now) {
-            return true;
-        }
+    private void waitUntilDue(TopicPartition partition, ConsumerRecord<String, byte[]> record, long dueAt) {
         consumer.seek(partition, record.offset());
         pauser.pauseUntil(partition, dueAt);
-        return false;
     }
 
-    private void dispatch(TopicPartition partition, ConsumerRecord<String, byte[]> record) {
+    /** @param dueAt the record's due time, or 0 for a first try */
+    private void dispatch(TopicPartition partition, ConsumerRecord<String, byte[]> record, long dueAt, long now) {
         long offset = record.offset();
         tracker.started(partition, offset);
+        if (dueAt == 0) {
+            lagAge.started(partition, offset, record.timestamp());
+        } else {
+            retryLateness.record(Duration.ofMillis(Math.max(0, now - dueAt))); // how late after its due time
+        }
         workers.submit(() -> {
             try {
                 handler.handle(record);
@@ -175,8 +194,22 @@ public final class DeliveryConsumerLoop implements Runnable {
     private void drainCompletions() {
         Completion done;
         while ((done = completions.poll()) != null) {
-            tracker.done(done.partition, done.offset);
+            markDone(done);
         }
+    }
+
+    private void markDone(Completion done) {
+        tracker.done(done.partition, done.offset);
+        lagAge.done(done.partition, done.offset);
+    }
+
+    private void publishStats() {
+        stats = new Stats(tracker.inFlight(consumer.assignment()), pauser.count(Reason.WINDOW_FULL),
+                pauser.count(Reason.NOT_DUE), lagAge.oldestTimestamp());
+    }
+
+    public Stats stats() {
+        return stats;
     }
 
     /**
@@ -223,7 +256,7 @@ public final class DeliveryConsumerLoop implements Runnable {
             while (tracker.inFlight(partitions) > 0 && System.nanoTime() < deadline) {
                 Completion done = completions.poll(50, TimeUnit.MILLISECONDS);
                 if (done != null) {
-                    tracker.done(done.partition, done.offset);
+                    markDone(done);
                 }
             }
         } catch (InterruptedException e) {
@@ -269,6 +302,7 @@ public final class DeliveryConsumerLoop implements Runnable {
             finishAndCommit(partitions);
             tracker.remove(partitions);
             pauser.forget(partitions);
+            lagAge.forget(partitions);
         }
 
         /** Lost (e.g. this consumer was too slow to poll): another consumer may already own them, so no commit. */
@@ -277,6 +311,7 @@ public final class DeliveryConsumerLoop implements Runnable {
             log.warn("{}: partitions lost: {}", name, partitions);
             tracker.remove(partitions);
             pauser.forget(partitions);
+            lagAge.forget(partitions);
         }
 
         @Override
@@ -293,6 +328,7 @@ public final class DeliveryConsumerLoop implements Runnable {
             finishAndCommit(owned);
         } finally {
             consumer.close(); // leaves the group, so the partitions move at once
+            stats = Stats.EMPTY;
             log.info("{}: stopped", name);
         }
     }

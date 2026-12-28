@@ -97,11 +97,31 @@ A short list, each tied to an SLO:
 | Ingest slow | p99 > 50 ms for 5 min | NFR-2 |
 | Delivery falling behind | Lag age on `deliveries` > 60 s | NFR-3 |
 | History falling behind | Lag age on `history` > 5 min | NFR-11 |
-
-Note for lag on transactional topics (`deliveries`, `retry.*`): every committed transaction leaves a commit marker that takes one offset but holds no message. A fully caught-up consumer can therefore show a lag of 1 per partition indefinitely. Lag and lag-age alerts must ignore a lag of 1 on these topics, or measure age from the last *message*, not the last offset (seen in M4).
 | Dead deliveries spiking | DLQ rate > 1% of deliveries for 10 min | FR-11 |
 | Poison records | Any record on `hookline.poison` | — |
 | Dependency down | Kafka, Postgres or Redis health check failing | — |
+
+Note for lag on transactional topics (`deliveries`, `retry.*`): every committed transaction leaves a commit marker that takes one offset but holds no message. A fully caught-up consumer can therefore show a lag of 1 per partition indefinitely. Lag and lag-age alerts must ignore a lag of 1 on these topics, or measure age from the last *message*, not the last offset (seen in M4).
+
+### 2.1 How each alert is measured (M7)
+
+Rules: `deploy/compose/prometheus/alerts.yml`. Locally there is no Alertmanager; firing alerts show at `localhost:9090/alerts` and on the dashboard (`localhost:3000`, folder Hookline, read-only without login).
+
+| Alert | Prometheus expression reads | Notes |
+|---|---|---|
+| Ingest errors | `hookline_ingest_requests_seconds_count{outcome=~"unavailable\|error"}` ÷ all | 4xx outcomes don't count |
+| Ingest slow | p99 of `hookline_ingest_requests_seconds` (accepted) | histogram buckets |
+| Delivery falling behind | `hookline_delivery_lag_age_seconds` | measured by the worker, not from offsets (below) |
+| History falling behind | `hookline_history_lag_age_seconds` | oldest record of a batch not yet written; keeps growing while Postgres is down |
+| Dead deliveries spiking | `hookline_delivery_dead_total` ÷ `hookline_fanout_deliveries_total` | `dead` has a `reason` tag |
+| Poison records | `kafka_topic_partition_current_offset{topic="hookline.poison"}` increased | from kafka-exporter |
+| Dependency down | split into 4: `up` of api/worker, `kafka_brokers`, Redis error counters, Hikari connection timeouts | Spring health isn't exported as a metric, so each uses what its callers see |
+
+**Delivery lag age** = now − produce time of the oldest first-try record a consumer loop has started and not finished. The loop dispatches everything it polls at once, so the records running now are the front of the backlog: with a 10-minute backlog they were produced 10 minutes ago, and when caught up the age stays near 0. A stuck partition keeps its oldest record in flight, so the age grows. Retry and deferred records are left out (they wait on purpose); how late they start after their due time is `hookline_delivery_retry_lateness_seconds`. A worker that isn't running reports nothing; offset lag from kafka-exporter (`kafka_consumergroup_lag`, where `-1` means "no committed offset yet") and the `up` alert cover that case.
+
+Other metrics on the dashboard: `hookline_delivery_e2e_latency_seconds` (event accepted → 2xx, first tries of original deliveries only: a retry's latency is mostly its tier delay, a replay's is however old the event is), `hookline_delivery_attempts_total{outcome}`, `hookline_delivery_gate_decisions_total{decision}`, `hookline_circuit_transitions_total{to}`, `hookline_delivery_http_seconds`, `hookline_delivery_inflight`, `hookline_delivery_paused_partitions{reason}`.
+
+**Logs:** JSON (Elastic Common Schema) in every profile except `local`, which stays plain text. `eventId`, `deliveryId` and `endpointId` are set in the MDC while a record or request is handled, so they appear as fields on every line about it. Payloads and secrets are never logged; Spring Kafka's send-failure log prints a record value only as `byte[<length>]`.
 
 ## 3. Security
 

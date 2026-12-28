@@ -5,6 +5,7 @@
 #   docker compose -f compose.yaml -f compose.cluster.yaml up -d  # 3 brokers, replication factor 3
 #
 # Host ports: Kafka 9094 · Postgres 5432 · Redis 6379 · kafka-ui 8088 · Prometheus 9090 · Grafana 3000
+# Dashboard: localhost:3000, folder Hookline (view without login). Alerts: localhost:9090/alerts.
 # Each can be moved if taken, e.g. HOOKLINE_REDIS_PORT=6380 docker compose up -d
 # (Kafka's advertised EXTERNAL listener stays localhost:9094, so keep Kafka on 9094.)
 
@@ -57,6 +58,16 @@ services:
     entrypoint: ["/bin/bash", "/create-topics.sh"]
     restart: "no"
 
+  # Consumer-group lag in offsets per topic and partition, for Prometheus (M7). Lag in time ("lag age") is
+  # measured by the worker itself; this covers what the worker can't report, e.g. when it isn't running.
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.9.0
+    command: ["--kafka.server=kafka:9092", "--kafka.version=3.9.0"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
   postgres:
     image: postgres:18.7
     ports:
@@ -103,6 +114,7 @@ services:
       - "${HOOKLINE_PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -115,6 +127,9 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin
+      # Local stack only: dashboards open without logging in, read-only. Editing still needs the admin login.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana-data:/var/lib/grafana

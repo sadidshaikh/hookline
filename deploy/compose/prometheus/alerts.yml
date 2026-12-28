@@ -1,0 +1,88 @@
+# Alert rules from docs/05-failure-modes-and-security.md §2, one per row. Each names the SLO it protects.
+# Locally there is no Alertmanager: firing alerts show on Prometheus's Alerts page (localhost:9090/alerts).
+groups:
+  - name: hookline
+    rules:
+      - alert: IngestErrors
+        # 5xx = the event was not stored (Kafka unavailable, or a bug). Client errors (4xx) don't count.
+        expr: |
+          sum(rate(hookline_ingest_requests_seconds_count{outcome=~"unavailable|error"}[2m]))
+            / sum(rate(hookline_ingest_requests_seconds_count[2m])) > 0.01
+        for: 2m
+        labels: { slo: NFR-1 }
+        annotations:
+          summary: "More than 1% of send-event requests failed with 5xx for 2 minutes"
+
+      - alert: IngestSlow
+        expr: |
+          histogram_quantile(0.99, sum by (le) (rate(hookline_ingest_requests_seconds_bucket{outcome="accepted"}[5m])))
+            > 0.050
+        for: 5m
+        labels: { slo: NFR-2 }
+        annotations:
+          summary: "Ingest p99 above 50 ms for 5 minutes"
+
+      - alert: DeliveryFallingBehind
+        # Age of the oldest unfinished first try, measured by the workers (not offset lag, which Kafka's
+        # transaction markers keep at 1 per partition even when caught up).
+        expr: max(hookline_delivery_lag_age_seconds) > 60
+        for: 1m
+        labels: { slo: NFR-3 }
+        annotations:
+          summary: "Delivery is more than 60 s behind"
+
+      - alert: HistoryFallingBehind
+        expr: max(hookline_history_lag_age_seconds) > 300
+        for: 1m
+        labels: { slo: NFR-11 }
+        annotations:
+          summary: "History writer is more than 5 minutes behind"
+
+      - alert: DeadDeliveriesSpiking
+        expr: |
+          sum(rate(hookline_delivery_dead_total[10m]))
+            / sum(rate(hookline_fanout_deliveries_total[10m])) > 0.01
+        for: 10m
+        labels: { slo: FR-11 }
+        annotations:
+          summary: "More than 1% of deliveries are going to the DLQ"
+
+      - alert: PoisonRecords
+        expr: sum(increase(kafka_topic_partition_current_offset{topic="hookline.poison"}[10m])) > 0
+        labels: { slo: none }
+        annotations:
+          summary: "Unreadable records were sent to hookline.poison; inspect them"
+
+      # "Dependency down" from 05 §2, split by dependency. Spring's health checks aren't exported as metrics, so
+      # each uses the signal its callers see.
+      - alert: HooklineProcessDown
+        expr: up{job=~"hookline-api|hookline-worker"} == 0
+        for: 1m
+        labels: { slo: none }
+        annotations:
+          summary: "{{ $labels.job }} is not answering scrapes"
+
+      - alert: KafkaDown
+        expr: kafka_brokers < 1 or absent(kafka_brokers)
+        for: 1m
+        labels: { slo: NFR-1 }
+        annotations:
+          summary: "No Kafka broker reachable"
+
+      - alert: RedisDown
+        # The delivery gate fails closed and ingest idempotency fails open; both count Redis errors.
+        expr: |
+          sum(rate(hookline_delivery_gate_errors_total[1m])) > 0
+            or sum(rate(hookline_ingest_idempotency_redis_errors_total[1m])) > 0
+        for: 1m
+        labels: { slo: none }
+        annotations:
+          summary: "Redis calls are failing (delivery is waiting for it)"
+
+      - alert: PostgresDown
+        # Hikari times out getting a connection when Postgres is unreachable.
+        expr: sum(increase(hikaricp_connections_timeout_total[1m])) > 0
+        for: 1m
+        labels: { slo: NFR-11 }
+        annotations:
+          summary: "Database connections are timing out"

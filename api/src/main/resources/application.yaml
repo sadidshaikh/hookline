@@ -57,3 +57,10 @@ management:
     web:
       exposure:
         include: health,info,prometheus
+
+# JSON logs (Elastic Common Schema), one object per line. MDC values (eventId, deliveryId, endpointId) become fields.
+# Ids only: payloads and secrets are never logged (05 §3). The 'local' profile switches back to plain text.
+logging:
+  structured:
+    format:
+      console: ecs

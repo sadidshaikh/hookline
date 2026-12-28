@@ -26,8 +26,10 @@ public class Gate {
     }
 
     private static final RedisScript<List> GATE = RedisScript.of(new ClassPathResource("lua/gate.lua"), List.class);
-    private static final RedisScript<String> RESULT =
-            RedisScript.of(new ClassPathResource("lua/result.lua"), String.class);
+    private static final RedisScript<List> RESULT = RedisScript.of(new ClassPathResource("lua/result.lua"), List.class);
+
+    /** What the result script did to the circuit. */
+    public enum CircuitChange { NONE, OPENED, CLOSED }
 
     private final StringRedisTemplate redis;
     private final WorkerProperties.Endpoint limits;
@@ -62,16 +64,22 @@ public class Gate {
     /**
      * Frees the lease and updates the circuit. {@code NONE} (no call was made) only frees the lease.
      *
+     * @return whether this result opened or closed the circuit
      * @throws org.springframework.dao.DataAccessException if Redis can't be reached
      */
-    public void release(UUID endpointId, UUID attemptId, CircuitSignal signal) {
+    public CircuitChange release(UUID endpointId, UUID attemptId, CircuitSignal signal) {
         String forCircuit = signal == CircuitSignal.NONE ? CircuitSignal.NEUTRAL.name() : signal.name();
-        redis.execute(RESULT, keys(endpointId, false),
+        List<?> reply = redis.execute(RESULT, keys(endpointId, false),
                 attemptId.toString(),
                 forCircuit,
                 Integer.toString(circuit.failureThreshold()),
                 Long.toString(circuit.openBase().toMillis()),
                 Long.toString(circuit.openMax().toMillis()));
+        return switch (String.valueOf(reply.get(1))) {
+            case "opened" -> CircuitChange.OPENED;
+            case "closed" -> CircuitChange.CLOSED;
+            default -> CircuitChange.NONE;
+        };
     }
 
     /** The {id} hash tag puts an endpoint's keys on one Redis Cluster slot. */

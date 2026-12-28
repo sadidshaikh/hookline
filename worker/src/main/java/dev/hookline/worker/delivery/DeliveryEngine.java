@@ -2,6 +2,9 @@ package dev.hookline.worker.delivery;
 
 import dev.hookline.common.topics.Topics;
 import dev.hookline.worker.config.WorkerProperties;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -9,7 +12,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.function.ToIntFunction;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.CooperativeStickyAssignor;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -40,15 +45,41 @@ public class DeliveryEngine implements SmartLifecycle {
     private final String bootstrapServers;
     private final WorkerProperties.Delivery config;
     private final DeliveryProcessor processor;
-    private final List<DeliveryConsumerLoop> loops = new ArrayList<>();
+    private final List<DeliveryConsumerLoop> loops = new CopyOnWriteArrayList<>(); // read by metrics scrapes
+    private final Timer retryLateness;
     private ExecutorService workers;
     private volatile boolean running;
 
     public DeliveryEngine(@Value("${spring.kafka.bootstrap-servers}") String bootstrapServers,
-                          WorkerProperties properties, DeliveryProcessor processor) {
+                          WorkerProperties properties, DeliveryProcessor processor, MeterRegistry meters) {
         this.bootstrapServers = bootstrapServers;
         this.config = properties.worker().delivery();
         this.processor = processor;
+        this.retryLateness = Timer.builder("hookline.delivery.retry.lateness")
+                .description("How long after its due time a retry or deferred try started").register(meters);
+        registerGauges(meters);
+    }
+
+    /** Engine state for the dashboard (M7), summed over this instance's consumer loops. */
+    private void registerGauges(MeterRegistry meters) {
+        Gauge.builder("hookline.delivery.inflight", () -> sum(DeliveryConsumerLoop.Stats::inFlight))
+                .description("Records started and not yet finished").register(meters);
+        Gauge.builder("hookline.delivery.paused.partitions", () -> sum(DeliveryConsumerLoop.Stats::pausedWindowFull))
+                .tag("reason", "window_full").description("Partitions paused by backpressure").register(meters);
+        Gauge.builder("hookline.delivery.paused.partitions", () -> sum(DeliveryConsumerLoop.Stats::pausedNotDue))
+                .tag("reason", "not_due").description("Partitions waiting for a retry's due time").register(meters);
+        Gauge.builder("hookline.delivery.lag.age", this::lagAgeSeconds).baseUnit("seconds")
+                .description("Age of the oldest unfinished first try: how far behind delivery is (05 §2)")
+                .register(meters);
+    }
+
+    private int sum(ToIntFunction<DeliveryConsumerLoop.Stats> field) {
+        return loops.stream().mapToInt(loop -> field.applyAsInt(loop.stats())).sum();
+    }
+
+    private double lagAgeSeconds() {
+        long oldest = loops.stream().mapToLong(loop -> loop.stats().oldestTimestamp()).min().orElse(Long.MAX_VALUE);
+        return oldest == Long.MAX_VALUE ? 0 : Math.max(0, System.currentTimeMillis() - oldest) / 1000.0;
     }
 
     private KafkaConsumer<String, byte[]> newConsumer(int index) {
@@ -74,7 +105,8 @@ public class DeliveryEngine implements SmartLifecycle {
         for (int i = 0; i < config.consumers(); i++) {
             String name = "delivery-" + i;
             DeliveryConsumerLoop loop = new DeliveryConsumerLoop(name, newConsumer(i), TOPICS,
-                    processor::process, workers, config.window(), config.commitInterval(), config.shutdownGrace());
+                    processor::process, workers, config.window(), config.commitInterval(), config.shutdownGrace(),
+                    retryLateness);
             loops.add(loop);
             Thread.ofPlatform().name(name).start(loop);
         }

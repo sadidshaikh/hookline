@@ -9,6 +9,11 @@
 -- half-open probe. (The design text checks the lease before the token and undoes it on WAIT; deciding first and
 -- writing last is the same result with nothing to undo.)
 --
+-- Same answer for the same attempt. The worker retries this script when Redis doesn't answer in time, with the
+-- same attemptId. The first run may still have gone through on the Redis side and taken the lease. Without step 0 the
+-- retry would count that lease against the cap, could answer DEFER, and the lease would stay taken for lease ms with
+-- no call behind it. Under load (many timeouts) those leases fill the cap and everything gets deferred.
+--
 -- Time comes from Redis TIME, not from the caller, so clock differences between workers don't matter.
 --
 -- KEYS[1] ep:{id}:cb        hash  state (closed|open|half_open), failures, open_count, open_until, probe, probe_until
@@ -36,6 +41,17 @@ local rate     = tonumber(ARGV[4])
 local burst    = tonumber(ARGV[5])
 local probe_ms = tonumber(ARGV[6])
 
+-- Expired leases belong to calls whose worker died; drop them first.
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
+
+-- 0. This attempt already passed (an earlier run whose reply was lost): repeat that answer, take nothing new.
+if redis.call('ZSCORE', KEYS[2], attempt) then
+  if redis.call('HGET', KEYS[1], 'probe') == attempt then
+    return {'OK', 1}
+  end
+  return {'OK', 0}
+end
+
 -- 1. Circuit. Decide only; the probe is claimed at the end.
 local cb = redis.call('HMGET', KEYS[1], 'state', 'open_until', 'probe_until')
 local state = cb[1] or 'closed'
@@ -54,8 +70,7 @@ elseif state == 'half_open' then
   become_probe = true                    -- the probe never reported (its worker died): take over
 end
 
--- 2. In-flight lease. Expired leases belong to calls whose worker died; drop them first.
-redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
+-- 2. In-flight lease.
 if redis.call('ZCARD', KEYS[2]) >= cap then
   return {'DEFER', 0}
 end

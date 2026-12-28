@@ -107,6 +107,25 @@ Status: built and checked by hand on the local stack in fast mode (`local,fast-r
 
 The laptop was heavily loaded by other programs during the run (load average 100–230 on 8 cores), so its latencies are not benchmark numbers; those come from M8 runs recorded in `BENCHMARKS.md`.
 
+## M7b — History read API, FR-13 (S)
+
+Missed when the backlog was written: FR-13 is a Must and its four `GET` routes are in `api/openapi.yaml`, but no milestone built them. Found while reviewing the project status after M7.
+
+- [x] `GET /v1/apps/{appUid}/events`: newest first, filters `eventType`, `after`, `before`; cursor paging
+- [x] `GET /v1/events/{eventId}` (with payload) and `GET /v1/events/{eventId}/deliveries`
+- [x] `GET /v1/deliveries/{deliveryId}` and `GET /v1/deliveries/{deliveryId}/attempts`
+- [x] Every query scoped to the caller's tenant; another tenant's id is `404`
+
+**Done when:** a failed delivery from a live run can be traced through the API: event → its deliveries → each attempt's status code, latency and error.
+
+**Status: done.** Package `api/.../history`. Checked by hand on the local stack (worker in `fast-retries`), app with an `ok` and a `down` endpoint, 5 events (one with an idempotency key):
+- list newest first; paging by 2 returned exactly the full list in the same order, the key-derived event id included (data model doc, "Event paging"); `eventType`, `after` (inclusive) and `before` filters right;
+- event returned with its payload as JSON, unicode and escapes intact;
+- the `down` delivery traced: 2 × `SERVER_ERROR` 503, then the circuit opened and 4 × `SKIPPED_CIRCUIT_OPEN`, dead `exhausted`. Its "last" status code is null because the last try made no call; each attempt's `outcome` says why;
+- another tenant gets 404 on every route; bad cursor, bad date, `limit` 0 or 201 → 400; no key → 401; an event that matched no endpoint → `{"data": []}`.
+
+History is written by the worker a moment after ingest, so a just-sent event can be 404 for that moment (the API reads only Postgres).
+
 ## M8 — Local load testing (M)
 
 - [ ] Seed script (5,000 apps, ~10,000 endpoints, secrets into the receiver's Redis)

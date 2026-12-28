@@ -111,6 +111,8 @@ create index attempts_delivery on attempts (delivery_id, started_at);
 
 Every other index costs write throughput (02, C1), so there are no others.
 
+Event paging (M7b): the event list pages on `(created_at, id)`, not on the id alone like the other lists, because an event sent with an idempotency key has an id derived from the key, which is not time-ordered. The cursor still holds only the last event's id; the query looks up that event's `created_at` by primary key and continues with `(created_at, id) < (…)`, which Postgres evaluates inside the `events_app_time` index scan (checked with `EXPLAIN`).
+
 ### How the history writer keeps rows correct
 
 Rows arrive at least once and out of order. Each write is an **idempotent upsert**:

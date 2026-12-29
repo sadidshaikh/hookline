@@ -170,6 +170,12 @@ shows "Hookline is busy, retrying" while TanStack Query retries.
   api project, Gradle would stop using the settings repositories there. `DashboardConfig` serves the files (hashed
   `assets/` cached for a year, `index.html` `no-cache`, page paths fall back to `index.html`, missing files with an
   extension stay 404; `/` redirects to `/dashboard/`); `DashboardHeadersFilter` adds the headers above.
+- **Pages (M11d):** dialogs use the native `<dialog>` element, not Radix: Radix's scroll lock injects a `<style>`
+  tag, which the CSP blocks. Short ids show the *last* 8 characters: UUIDv7 ids start with a timestamp, so their
+  first 8 are the same for everything created in the same minute. A just-sent event can be `404` for a moment
+  (history lag), so the event page retries `404` for a few seconds. Bulk replay keeps calling with `nextCursor`
+  until the API has replayed everything since the chosen time. Forms check the API's rules first (Zod) and put
+  the API's per-field `errors` on the matching field.
 - **Errors (M11c):** any 401 outside the session routes re-checks the session; the guard then sends the user to
   sign-in with `?next=` (same-app paths only) and back afterwards.
 

@@ -1,6 +1,11 @@
 import type { RouteObject } from "react-router";
 import { RequireSession } from "@/auth/RequireSession";
 import { SignInPage } from "@/auth/SignInPage";
+import { AppPage } from "@/pages/apps/AppPage";
+import { AppsPage } from "@/pages/apps/AppsPage";
+import { DeliveryPage } from "@/pages/deliveries/DeliveryPage";
+import { EndpointPage } from "@/pages/endpoints/EndpointPage";
+import { EventPage } from "@/pages/events/EventPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 import { Placeholder } from "@/pages/Placeholder";
 
@@ -11,12 +16,12 @@ export const routes: RouteObject[] = [
     element: <RequireSession />,
     children: [
       { index: true, element: <Placeholder title="Overview" milestone="M11e" /> },
-      { path: "apps", element: <Placeholder title="Applications" milestone="M11d" /> },
-      { path: "apps/:app", element: <Placeholder title="Application" milestone="M11d" /> },
-      { path: "apps/:app/events", element: <Placeholder title="Events" milestone="M11d" /> },
-      { path: "endpoints/:id", element: <Placeholder title="Endpoint" milestone="M11d" /> },
-      { path: "events/:id", element: <Placeholder title="Event" milestone="M11d" /> },
-      { path: "deliveries/:id", element: <Placeholder title="Delivery" milestone="M11d" /> },
+      { path: "apps", element: <AppsPage /> },
+      { path: "apps/:app", element: <AppPage tab="endpoints" /> },
+      { path: "apps/:app/events", element: <AppPage tab="events" /> },
+      { path: "endpoints/:id", element: <EndpointPage /> },
+      { path: "events/:id", element: <EventPage /> },
+      { path: "deliveries/:id", element: <DeliveryPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

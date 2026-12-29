@@ -7,7 +7,8 @@ set -euo pipefail
 
 n="${1:?usage: register-receiver-secret.sh <n>  (secret on stdin)}"
 [[ "$n" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "n must be letters, digits, _ or -" >&2; exit 1; }
-IFS= read -r secret
+# `|| [[ -n … ]]`: read fails at end of input without a newline (printf '%s'), which set -e would make silent.
+IFS= read -r secret || [[ -n "$secret" ]]
 [[ "$secret" == whsec_* ]] || { echo "stdin must be a whsec_ secret" >&2; exit 1; }
 
 cd "$(dirname "$0")/../deploy/compose"

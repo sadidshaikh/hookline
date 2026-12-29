@@ -655,6 +655,7 @@ components:
           examples: [payment.succeeded]
         payload:
           type: object
+          additionalProperties: true
           description: Any JSON object. The whole request body must be at most 64 KB.
           examples: [{ paymentId: pay_123, amount: 2000 }]
         idempotencyKey:
@@ -684,7 +685,7 @@ components:
           required: [appUid, payload]
           properties:
             appUid: { type: string }
-            payload: { type: object }
+            payload: { type: object, additionalProperties: true }
 
     Application:
       type: object
@@ -836,3 +837,12 @@ components:
         status: { type: integer }
         detail: { type: string }
         instance: { type: string }
+        errors:
+          type: array
+          description: Validation errors (400), one per invalid field or parameter.
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }

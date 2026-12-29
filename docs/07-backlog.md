@@ -184,10 +184,12 @@ The plan, pages and API additions are in [08 — Dashboard](08-dashboard.md); de
 **Status: done.** Checked against the built jar (`java -jar`) in a browser: a deep link (`/dashboard/apps/demo?tab=events`) sends a signed-out user to sign-in and back after it; the tenant name shows in the header; reloading another page (`/dashboard/deliveries/…`) stays signed in; sign-out returns to sign-in and guarded pages redirect again; a wrong key shows a plain message. After sign-in, nothing in `localStorage`/`sessionStorage`, the cookie is invisible to scripts, no CSP violations. With curl: CSP, `X-Frame-Options`, `Referrer-Policy`, `nosniff` on dashboard responses; hashed assets cached a year, `index.html` `no-cache`; a missing `.js` is 404, not HTML. Pages other than sign-in are placeholders until M11d/M11e. The "401 mid-session" path is wired but no page calls the API yet, so it is unexercised.
 
 ### M11d — Pages (L)
-- [ ] Applications, application, endpoint (with deliveries), events, event, delivery (attempt timeline)
-- [ ] Dialogs: create application, add endpoint (secret shown once), edit endpoint, send test event, replay, bulk replay
+- [x] Applications, application, endpoint (with deliveries), events, event, delivery (attempt timeline)
+- [x] Dialogs: create application, add endpoint (secret shown once), edit endpoint, send test event, replay, bulk replay
 
 **Done when:** every API action can be done from the browser: create an app and an endpoint, send a test event, see it delivered, break the endpoint, watch retries and the circuit, replay one delivery, bulk-replay the rest.
+
+**Status: done.** Walked in a browser against the built jar, worker on `fast-retries`, mock receiver: created ShoeStore (uid suggested from the name) and an endpoint (a missing scheme caught by the form, a private address rejected by the API's SSRF check on the URL field; the secret dialog can't be dismissed until "I've stored it"); sent a test event and watched its delivery live (first delivery died with 401 because the receiver lacked the secret; replaying it succeeded as "Replay 1"); broke the endpoint (`/down`), 5 more events retried and then showed `skipped circuit open` attempts and went dead; fixed the URL and bulk-replayed: all 5 succeeded. Also: disable/enable, events filter from the URL, the Dead filter from the URL, delete with typed confirmation, an event whose endpoint was deleted, a session ended in the database mid-page (the page went to sign-in with `next` set), the session surviving an api restart. No CSP violations. The first test event was sent from the browser; the 5 for the broken endpoint were sent with curl, to get enough failures for the circuit quickly.
 
 ### M11e — Overview and finish (S)
 - [ ] Overview page and health charts; empty, loading and error states; dark theme

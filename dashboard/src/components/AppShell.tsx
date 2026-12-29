@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate } from "react-router";
 import { useSignOut, type Session } from "@/auth/session";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { AppSwitcher } from "./AppSwitcher";
 import { Logo } from "./Logo";
 
 const NAV = [
@@ -38,6 +39,7 @@ export function AppShell({ session }: { session: Session }) {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-3">
+            <AppSwitcher />
             <span className="text-sm text-slate-600" title="Signed-in tenant">
               {session.tenantName}
             </span>

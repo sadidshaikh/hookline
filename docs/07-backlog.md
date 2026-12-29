@@ -147,7 +147,7 @@ History is written by the worker a moment after ingest, so a just-sent event can
 
 ## M10 — Polish (S)
 
-- [ ] README: what it is, architecture diagram, how to run, headline numbers, links to docs
+- [x] README: what it is, architecture diagram, how to run, ~~headline numbers~~ laptop numbers for now (headline numbers wait for M9), links to docs
 - [ ] A 2-minute demo GIF or video: load running, broker killed, numbers holding
 - [ ] Rewrite the resume bullets using only measured numbers
 

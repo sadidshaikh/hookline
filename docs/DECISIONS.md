@@ -13,6 +13,9 @@ One entry per important design choice: the context, the options, what was chosen
 | [ADR-007](#adr-007--fan-out-runs-in-kafka-transactions-delivery-does-not) | Fan-out runs in Kafka transactions; delivery does not | Accepted |
 | [ADR-008](#adr-008--delivery-uses-a-hand-written-consumer-loop-with-per-partition-offset-tracking) | Delivery uses a hand-written consumer loop with per-partition offset tracking | Accepted |
 | [ADR-009](#adr-009--apache-httpclient-5-with-an-ssrf-checking-dns-resolver) | Apache HttpClient 5 with an SSRF-checking DNS resolver | Accepted |
+| [ADR-010](#adr-010--dashboard-sign-in-api-key-exchanged-for-a-session-cookie) | Dashboard sign-in: API key exchanged for a session cookie | Accepted |
+| [ADR-011](#adr-011--dashboard-react-spa-in-this-repository-served-by-the-api) | Dashboard: React SPA in this repository, served by the api | Accepted |
+| [ADR-012](#adr-012--dashboard-stats-from-an-hourly-rollup-written-by-the-history-writer) | Dashboard stats from an hourly rollup written by the history writer | Accepted |
 
 ---
 
@@ -189,3 +192,57 @@ One entry per important design choice: the context, the options, what was chosen
 - The check and the connection use the same DNS answer: rebinding is closed.
 - ~~Per-route connection limits double as the per-endpoint in-flight cap.~~ Revised in M8: endpoints that share a host share a route, so the per-route limit let one endpoint starve others on its host and caused duplicate deliveries (04-LLD §4.8, connection pool). The per-route limit is now as high as the total; the Redis lease is the per-endpoint cap.
 - One extra dependency.
+
+## ADR-010 — Dashboard sign-in: API key exchanged for a session cookie
+
+**Context.** The dashboard ([08](08-dashboard.md)) is used by people at a tenant, but Hookline has no concept of a person: a tenant is identified by its API key (FR-1), and tenants are created by the operator with a script. The browser needs some way to prove which tenant it acts for.
+
+**Options.**
+
+1. **Paste the key; the page keeps it** (in `sessionStorage`) and sends it as `Authorization: Bearer`. Nothing new on the server. The full-access key sits where any script running in the page can read it, for as long as the tab is open.
+2. **Exchange the key for a session.** The key is sent once to `POST /v1/session`; the server answers with a random session id in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie that page scripts can't read, and which expires after 8 h. Small: one table, three routes, one more branch in the authentication filter.
+3. **User accounts.** People with email and password (or Google sign-in), several per tenant, invitations, roles, and API keys managed in the UI. What a commercial product does; about a milestone of work that has nothing to do with webhook delivery.
+
+**Decision.** Option 2. It keeps Hookline's identity model (a tenant is its key) and handles the browser side properly: the key is used once and never stored client-side, and the session is short-lived and revocable.
+
+**Consequences.**
+- Anyone holding the key can sign in; there are no individual users, audit trail per person or roles. Option 3 can be added later on top of the same session mechanism.
+- Cookie authentication brings CSRF into scope: handled by `SameSite=Strict` plus a required custom header on changing requests (08 §3.1).
+- Sessions live in Postgres (`dashboard_sessions`, only token hashes), cached for 30 s per api instance, so a sign-out takes up to 30 s to reach other instances.
+- Machine clients are unaffected: a `Bearer` header still wins.
+
+## ADR-011 — Dashboard: React SPA in this repository, served by the api
+
+**Context.** The dashboard should look and behave like current webhook providers' pages (fast tables, filters in the URL, live refresh, charts). The backend is Java only so far.
+
+**Options.**
+
+1. **Server-rendered pages in the api** (Thymeleaf + htmx). No Node toolchain; plainer UI and less interactive.
+2. **A React single-page app in a separate repository.** Independent releases, but the browser then talks to another origin: the session cookie needs `SameSite=None`, the api needs CORS with credentials, and API changes and their UI land in two repositories.
+3. **A React single-page app in this repository** (`dashboard/`), built by Gradle and served by the api at `/dashboard`.
+
+**Decision.** Option 3, with TypeScript, Vite, TanStack Query and a client generated from `openapi.yaml`.
+
+**Consequences.**
+- One origin: the cookie works with `SameSite=Strict`, and no CORS is configured. In development, Vite proxies `/v1` to the api for the same effect.
+- The UI's types come from the same `openapi.yaml` as the API, so a contract change that breaks the UI fails its build.
+- The build gains a Node step (Node downloaded by the Gradle plugin); `-PskipDashboard` keeps backend-only builds fast.
+- The api jar also serves static files, so it sets the security headers for them (CSP, frame and referrer policies).
+
+## ADR-012 — Dashboard stats from an hourly rollup written by the history writer
+
+**Context.** The dashboard shows each endpoint's and the tenant's last 24 h: attempts succeeded, failed and skipped per hour, success rate, dead deliveries. An endpoint at its default limit of 50 deliveries/s makes 4.3 million attempts a day.
+
+**Options.**
+
+1. **Count the raw `attempts` rows** on each request. No new state, but each page view of a busy endpoint scans millions of rows.
+2. **Prometheus.** The worker already has delivery metrics, but per-endpoint labels for every tenant's endpoints would multiply the series count, and tenants would read their data from an operator tool.
+3. **Hourly counters per endpoint in Postgres**, incremented by the history writer in the same transaction that inserts the attempts.
+
+**Decision.** Option 3: table `endpoint_stats_hourly (endpoint_id, hour, tenant_id, succeeded, failed, skipped, dead)`.
+
+**Consequences.**
+- A stats request reads at most 24 rows per endpoint (168 for a week).
+- Counters must not double-count when a batch is processed again after a rebalance: they are incremented only from rows the `on conflict do nothing` insert actually added (`returning`).
+- Hourly granularity only; anything finer reads the attempts.
+- One more upsert in the history writer's batch transaction.

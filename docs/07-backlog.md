@@ -153,6 +153,42 @@ History is written by the worker a moment after ingest, so a just-sent event can
 
 **Done when:** someone else can clone the repo and reproduce a small S2 from the README.
 
+## M11 — Dashboard (L in total)
+
+The plan, pages and API additions are in [08 — Dashboard](08-dashboard.md); decisions in ADR-010, 011, 012.
+
+### M11a — Sessions (M)
+- [ ] `dashboard_sessions` migration; `POST`, `GET`, `DELETE /v1/session`; openapi
+- [ ] Authentication filter accepts a `Bearer` key or the session cookie; CSRF header on changing requests
+- [ ] Expired-session cleanup job; failed sign-in metric
+
+**Done when:** sign-in with curl gets a cookie that works on `GET /v1/apps`; a `POST` without the header gets `403`; sign-out ends the session; an expired session gets `401`.
+
+### M11b — Read routes for the UI (M)
+- [ ] `GET /v1/endpoints/{id}/deliveries` (status filter, keyset paging) and its index
+- [ ] `endpoint_stats_hourly`, written by the history writer from inserted rows only
+- [ ] `GET /v1/endpoints/{id}/stats`, `GET /v1/stats`; openapi
+
+**Done when:** stats after an S2 match the attempts table exactly, and re-processing a history batch leaves them unchanged.
+
+### M11c — Dashboard skeleton (M)
+- [ ] `dashboard/`: Vite, React, TypeScript, generated API client, layout, sign-in, sign-out, guard
+- [ ] Gradle builds it into the api jar; the api serves `/dashboard` with security headers; `-PskipDashboard`
+
+**Done when:** after `./gradlew build`, the api serves the dashboard; sign in, reload any page, sign out.
+
+### M11d — Pages (L)
+- [ ] Applications, application, endpoint (with deliveries), events, event, delivery (attempt timeline)
+- [ ] Dialogs: create application, add endpoint (secret shown once), edit endpoint, send test event, replay, bulk replay
+
+**Done when:** every API action can be done from the browser: create an app and an endpoint, send a test event, see it delivered, break the endpoint, watch retries and the circuit, replay one delivery, bulk-replay the rest.
+
+### M11e — Overview and finish (S)
+- [ ] Overview page and health charts; empty, loading and error states; dark theme
+- [ ] README section with screenshots
+
+**Done when:** someone new can follow the README to a signed-in dashboard showing a delivered test event.
+
 ## Later (only after M10)
 
-Simple web dashboard · Kubernetes + autoscaling on lag (KEDA) · benchmark against Confluent Parallel Consumer · signing-secret rotation · secret encryption at rest · per-tenant quotas · OpenTelemetry tracing.
+Kubernetes + autoscaling on lag (KEDA) · benchmark against Confluent Parallel Consumer · signing-secret rotation · secret encryption at rest · per-tenant quotas · OpenTelemetry tracing.

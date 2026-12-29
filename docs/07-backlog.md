@@ -176,10 +176,12 @@ The plan, pages and API additions are in [08 — Dashboard](08-dashboard.md); de
 **Status: done.** S2 at 50/s, 3,002 events with the `noisy` endpoints (fast retries): the rollup matched a count of the raw rows on all 999 endpoint-hours (5,561 succeeded, 1,054 failed, 1,334 skipped, 398 dead). The `history` group was then rewound on `hookline.attempts` to the run's start and all 7,949 attempt records were processed again: every counter unchanged. Routes checked with curl: 24 hourly entries with zeros, `hours` 1–168, the 5 most-failing endpoints, status filter, paging two at a time with no repeats, 400 for a bad status or cursor, 404 for another tenant's endpoint. `EXPLAIN`: the unfiltered list scans `deliveries_endpoint_time`.
 
 ### M11c — Dashboard skeleton (M)
-- [ ] `dashboard/`: Vite, React, TypeScript, generated API client, layout, sign-in, sign-out, guard
-- [ ] Gradle builds it into the api jar; the api serves `/dashboard` with security headers; `-PskipDashboard`
+- [x] `dashboard/`: Vite, React, TypeScript, generated API client, layout, sign-in, sign-out, guard
+- [x] Gradle builds it into the api jar; the api serves `/dashboard` with security headers; `-PskipDashboard`
 
 **Done when:** after `./gradlew build`, the api serves the dashboard; sign in, reload any page, sign out.
+
+**Status: done.** Checked against the built jar (`java -jar`) in a browser: a deep link (`/dashboard/apps/demo?tab=events`) sends a signed-out user to sign-in and back after it; the tenant name shows in the header; reloading another page (`/dashboard/deliveries/…`) stays signed in; sign-out returns to sign-in and guarded pages redirect again; a wrong key shows a plain message. After sign-in, nothing in `localStorage`/`sessionStorage`, the cookie is invisible to scripts, no CSP violations. With curl: CSP, `X-Frame-Options`, `Referrer-Policy`, `nosniff` on dashboard responses; hashed assets cached a year, `index.html` `no-cache`; a missing `.js` is 404, not HTML. Pages other than sign-in are placeholders until M11d/M11e. The "401 mid-session" path is wired but no page calls the API yet, so it is unexercised.
 
 ### M11d — Pages (L)
 - [ ] Applications, application, endpoint (with deliveries), events, event, delivery (attempt timeline)

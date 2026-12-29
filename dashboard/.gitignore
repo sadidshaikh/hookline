@@ -1,0 +1,5 @@
+node_modules/
+dist/
+# Generated from docs/api/openapi.yaml by `npm run gen:api` (part of dev and build)
+src/api/schema.d.ts
+*.tsbuildinfo

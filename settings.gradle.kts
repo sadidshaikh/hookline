@@ -8,6 +8,15 @@ rootProject.name = "hookline"
 dependencyResolutionManagement {
     repositories {
         mavenCentral()
+        // Node.js for the dashboard build (node-gradle plugin, api/build.gradle.kts). Declared here rather than by
+        // the plugin, because a repository added in a project would make Gradle ignore the ones above.
+        ivy {
+            name = "Node.js"
+            setUrl("https://nodejs.org/dist/")
+            patternLayout { artifact("v[revision]/[artifact](-v[revision]-[classifier]).[ext]") }
+            metadataSources { artifact() }
+            content { includeModule("org.nodejs", "node") }
+        }
     }
 }
 

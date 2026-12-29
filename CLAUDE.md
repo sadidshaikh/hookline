@@ -11,7 +11,7 @@
 - Java 25 (Gradle toolchain), Spring Boot 4.2.x, Spring MVC on virtual threads, Spring for Apache Kafka,
   JdbcTemplate + Flyway, Redis (Lettuce + Lua), Apache HttpClient 5, Micrometer/Prometheus.
 - Gradle Kotlin DSL build scripts; application code is Java. Versions: `gradle/libs.versions.toml` and the Spring Boot BOM.
-- Modules: `common` (messages, ids, signing, ssrf, topic names), `api`, `worker`, `mock-receiver`.
+- Modules: `common` (messages, ids, signing, ssrf, topic names), `api`, `worker`, `mock-receiver`; `dashboard/` (React + TypeScript, built by the api's Gradle build).
 - `api` owns the schema: migrations in `api/src/main/resources/db/migration`.
 
 ## Commands
@@ -22,7 +22,8 @@
 - Give mock-receiver an endpoint's secret (from stdin, never echoed): `… | scripts/register-receiver-secret.sh <n>`
 
 - Create a tenant (prints its API key once): `scripts/create-tenant.sh <name>`
-- Dashboard `localhost:3000` (folder Hookline, no login to view); alerts `localhost:9090/alerts`. Prometheus scrapes api/worker on 8080/8081.
+- Web dashboard (M11): built into the api jar, `localhost:8080/dashboard`; dev server `cd dashboard && npm run dev` (5173, proxies `/v1`); backend-only build `./gradlew build -PskipDashboard`
+- Grafana dashboard `localhost:3000` (folder Hookline, no login to view); alerts `localhost:9090/alerts`. Prometheus scrapes api/worker on 8080/8081.
 
 ## Rules
 - Tests: write test files only when the owner asks for them in that task.

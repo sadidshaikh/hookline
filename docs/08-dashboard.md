@@ -127,7 +127,10 @@ reads up to 4.3 million rows at its 50/s rate limit, on every page view.
 | Charts | Recharts, for the hourly health charts |
 | Forms | React Hook Form + Zod; the same rules as the API (URL format, rate limit 1–1000) checked before sending |
 
-Exact versions are checked against current docs when M11 starts, not assumed now.
+Versions (checked at M11c, pinned exactly in `dashboard/package.json`): Vite 8, React 19, React Router 8 (data
+router, basename `/dashboard`), TanStack Query 5, Tailwind CSS 4, `openapi-typescript` 7 with `openapi-fetch` 0.17.
+TypeScript is 5.9, not 7: `openapi-typescript` declares a peer dependency on TypeScript 5. Node 26 (LTS) for the
+Gradle build. shadcn/ui-style components are written by hand into `src/components/ui` as they are needed.
 
 **Structure:**
 
@@ -161,6 +164,14 @@ shows "Hookline is busy, retrying" while TanStack Query retries.
 - **Development:** `npm run dev` in `dashboard/` (Vite on port 5173) proxies `/v1` to the api on 8080, so the
   browser still sees one origin. Changes reload instantly.
 - **Backend-only builds:** `./gradlew build -PskipDashboard` skips the Node build, for fast backend loops.
+- **Build wiring (M11c):** the node-gradle plugin in `api/build.gradle.kts` downloads Node and runs `npm ci` and
+  `npm run build` (which first generates `src/api/schema.d.ts` from `openapi.yaml`, so the generated file is not
+  committed). The Node download repository is declared in `settings.gradle.kts`: if the plugin added it to the
+  api project, Gradle would stop using the settings repositories there. `DashboardConfig` serves the files (hashed
+  `assets/` cached for a year, `index.html` `no-cache`, page paths fall back to `index.html`, missing files with an
+  extension stay 404; `/` redirects to `/dashboard/`); `DashboardHeadersFilter` adds the headers above.
+- **Errors (M11c):** any 401 outside the session routes re-checks the session; the guard then sends the user to
+  sign-in with `?next=` (same-app paths only) and back afterwards.
 
 ## 6. Milestones
 

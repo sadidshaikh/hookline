@@ -3,6 +3,7 @@ package dev.hookline.worker.history;
 import dev.hookline.common.messages.AttemptMessage;
 import dev.hookline.common.messages.AttemptOutcome;
 import dev.hookline.common.messages.DeliveryMessage;
+import dev.hookline.common.messages.DeliveryStatus;
 import dev.hookline.common.messages.EventMessage;
 import dev.hookline.common.messages.MalformedMessageException;
 import dev.hookline.common.messages.MessageCodec;
@@ -86,8 +87,9 @@ public class HistoryListeners {
     }
 
     /**
-     * One attempt message writes three things in one database transaction: the attempt row, the delivery row's new
-     * state (only if it outranks what is there), and, for {@code GONE}, the endpoint's auto-disable.
+     * One attempt message writes four things in one database transaction: the attempt row, the hourly stats of its
+     * endpoint (only if the attempt row was new), the delivery row's new state (only if it outranks what is there),
+     * and, for {@code GONE}, the endpoint's auto-disable.
      */
     @KafkaListener(id = "history-attempts", topics = Topics.ATTEMPTS, groupId = "history",
             containerFactory = "historyContainerFactory")
@@ -106,7 +108,7 @@ public class HistoryListeners {
         for (AttemptMessage a : attempts) {
             attemptRows.add(new AttemptRow(a.attemptId(), a.tenantId(), a.deliveryId(), a.endpointId(), a.replayNo(),
                     a.attemptNo(), a.outcome().name(), a.statusCode(), a.latencyMs(), a.error(), a.responseSnippet(),
-                    a.startedAt()));
+                    a.startedAt(), StatsClass.of(a.outcome()), a.deliveryStatus() == DeliveryStatus.DEAD));
             deliveryRows.add(new DeliveryRow(a.deliveryId(), a.tenantId(), a.appId(), a.eventId(), a.endpointId(),
                     a.deliveryStatus().name().toLowerCase(Locale.ROOT), a.replayNo(), a.attemptNo(), a.statusCode(),
                     a.error(), a.deadReason() == null ? null : a.deadReason().name().toLowerCase(Locale.ROOT),
@@ -118,7 +120,7 @@ public class HistoryListeners {
         List<AttemptRow> uniqueAttempts = BatchCollapser.attempts(attemptRows);
         List<DeliveryRow> collapsed = BatchCollapser.deliveries(deliveryRows);
         tx.executeWithoutResult(status -> {
-            history.insertAttempts(uniqueAttempts);
+            history.insertAttemptsAndCount(uniqueAttempts);
             history.upsertDeliveries(collapsed);
             if (!gone.isEmpty()) {
                 history.disableGoneEndpoints(new ArrayList<>(gone));

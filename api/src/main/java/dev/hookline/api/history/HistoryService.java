@@ -3,6 +3,7 @@ package dev.hookline.api.history;
 import dev.hookline.api.apps.App;
 import dev.hookline.api.apps.AppService;
 import dev.hookline.api.auth.Tenant;
+import dev.hookline.api.endpoints.EndpointService;
 import dev.hookline.api.history.HistoryRepository.EventFilter;
 import dev.hookline.api.history.HistoryViews.AttemptView;
 import dev.hookline.api.history.HistoryViews.DeliveryView;
@@ -20,10 +21,12 @@ import org.springframework.stereotype.Service;
 public class HistoryService {
 
     private final AppService apps;
+    private final EndpointService endpoints;
     private final HistoryRepository history;
 
-    public HistoryService(AppService apps, HistoryRepository history) {
+    public HistoryService(AppService apps, EndpointService endpoints, HistoryRepository history) {
         this.apps = apps;
+        this.endpoints = endpoints;
         this.history = history;
     }
 
@@ -49,6 +52,15 @@ public class HistoryService {
             throw new NotFoundException("Event " + eventId);
         }
         return deliveries;
+    }
+
+    /** 404 for an unknown or another tenant's endpoint, also once it has been deleted. */
+    public Page<DeliveryView> listEndpointDeliveries(Tenant tenant, UUID endpointId, String status, String cursor,
+                                                     int limit) {
+        endpoints.get(tenant, endpointId);
+        UUID after = cursor == null || cursor.isEmpty() ? null : Cursor.decode(cursor);
+        return Page.of(history.listEndpointDeliveries(tenant.id(), endpointId, status, after, limit + 1), limit,
+                DeliveryView::id, d -> d);
     }
 
     public DeliveryView getDelivery(Tenant tenant, UUID deliveryId) {

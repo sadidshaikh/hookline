@@ -107,6 +107,32 @@ public class HistoryRepository {
                 .params(tenantId, eventId).query(HistoryRepository::delivery).list();
     }
 
+    /**
+     * An endpoint's deliveries, newest first, keyset-paged on {@code (created_at, id)} like {@link #listEvents}
+     * (delivery ids are derived from event and endpoint, so not time-ordered). Index
+     * {@code deliveries_endpoint_time} without a status, {@code deliveries_endpoint_status} with one.
+     *
+     * @param status         null for all
+     * @param afterDeliveryId the last delivery of the previous page, or null for the first page
+     */
+    public List<DeliveryView> listEndpointDeliveries(UUID tenantId, UUID endpointId, String status,
+                                                     UUID afterDeliveryId, int limit) {
+        StringBuilder sql = new StringBuilder(DELIVERY_SELECT + "where tenant_id = ? and endpoint_id = ?");
+        List<Object> params = new ArrayList<>(List.of(tenantId, endpointId));
+        if (status != null) {
+            sql.append(" and status = ?");
+            params.add(status);
+        }
+        if (afterDeliveryId != null) {
+            sql.append(" and (created_at, id) < (select created_at, id from deliveries where id = ? and tenant_id = ?)");
+            params.add(afterDeliveryId);
+            params.add(tenantId);
+        }
+        sql.append(" order by created_at desc, id desc limit ?");
+        params.add(limit);
+        return jdbc.sql(sql.toString()).params(params).query(HistoryRepository::delivery).list();
+    }
+
     public Optional<DeliveryView> findDelivery(UUID tenantId, UUID deliveryId) {
         return jdbc.sql(DELIVERY_SELECT + "where tenant_id = ? and id = ?")
                 .params(tenantId, deliveryId).query(HistoryRepository::delivery).optional();

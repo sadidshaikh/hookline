@@ -314,6 +314,7 @@ Apache HttpClient 5, classic (blocking) API on virtual threads (ADR-009):
 - A DB error re-throws, and `DefaultErrorHandler` retries the whole batch with backoff, without limit. History is never skipped; if Postgres is down, the backlog waits in Kafka (ADR-004).
 - Records that can't be deserialized go to `hookline.poison` for inspection. Nothing else is ever skipped.
 - The history writer doesn't use Kafka transactions: it commits to Postgres first, then commits offsets. A crash between the two writes the batch again, which the idempotent upserts absorb. It reads `deliveries` with `read_committed`, so rows never come from an aborted fan-out.
+- Attempts are written with one statement per batch that also adds the new ones to `endpoint_stats_hourly` (04-data-model §2, ADR-012). Each outcome maps to succeeded, failed or skipped in `StatsClass` (an exhaustive switch, so a new outcome must be classified); `dead` counts the attempt whose `deliveryStatus` is `DEAD`.
 - `AttemptMessage` with outcome `GONE` also sets `endpoints.status = 'disabled', disabled_reason = 'gone'`.
 
 ### Delivery status
@@ -346,8 +347,8 @@ Gradle multi-module:
 | Module | Main packages / classes |
 |---|---|
 | `common` | `messages` (`EventMessage`, `DeliveryMessage`, `AttemptMessage`), `ids` (`Ids.deliveryId`, `Ids.eventIdForKey`), `signing` (`WebhookSigner`, `WebhookVerifier`), `ssrf` (`AddressPolicy`, `UrlValidator`), `topics` (topic names) |
-| `api` | `auth` (`TenantAuthFilter`: API key or dashboard session; `TenantCache`; `Sessions`, `SessionController`), `ingest` (`EventController`, `IdempotencyService`, `EventPublisher`), `management` (apps, endpoints), `history` (`HistoryController`, `HistoryService`, `HistoryRepository`: events, deliveries, attempts; cursor pagination), `replay` (`ReplayService`) |
-| `worker` | `fanout` (`FanoutListener`, `EndpointCache`); `delivery` (`DeliveryConsumerLoop`, `OffsetTracker`, `PartitionPauser`, `DeliveryProcessor`, `Gate` (Lua), `WebhookHttpClient`, `SafeDnsResolver`, `ResultClassifier`, `Router`, `RetrySchedule`); `history` (`HistoryListeners`, `BatchCollapser`, `HistoryRepository`) |
+| `api` | `auth` (`TenantAuthFilter`: API key or dashboard session; `TenantCache`; `Sessions`, `SessionController`), `ingest` (`EventController`, `IdempotencyService`, `EventPublisher`), `management` (apps, endpoints), `history` (`HistoryController`, `HistoryService`, `HistoryRepository`: events, deliveries, attempts; cursor pagination), `replay` (`ReplayService`), `stats` (`StatsController`, `StatsRepository`) |
+| `worker` | `fanout` (`FanoutListener`, `EndpointCache`); `delivery` (`DeliveryConsumerLoop`, `OffsetTracker`, `PartitionPauser`, `DeliveryProcessor`, `Gate` (Lua), `WebhookHttpClient`, `SafeDnsResolver`, `ResultClassifier`, `Router`, `RetrySchedule`); `history` (`HistoryListeners`, `BatchCollapser`, `HistoryRepository`, `StatsClass`) |
 | `mock-receiver` | Modes by path: `/ok`, `/slow?ms=`, `/flaky?fail=`, `/down`, `/limit?rps=`, `/gone`. Verifies every signature; counts unique and duplicate `webhook-id`s in Redis |
 
 The classes you should write or review line by line yourself: `OffsetTracker`, `DeliveryConsumerLoop`, `PartitionPauser`, the two Lua scripts, `Router`, `IdempotencyService`, `SafeDnsResolver`. Interviewers will ask about exactly these.

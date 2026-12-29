@@ -84,8 +84,8 @@ All of them go into `openapi.yaml` before code, like the rest of the API.
 
 ### 3.2 Endpoint deliveries
 
-`GET /v1/endpoints/{id}/deliveries?status=&limit=&cursor=`: the endpoint's deliveries, newest first, keyset-paged
-on `(created_at, id)` like the event list (M7b). `status` is optional. A new index
+`GET /v1/endpoints/{id}/deliveries?status=&limit=&cursor=`: the endpoint's deliveries, newest first (by the
+event's creation time), keyset-paged on `(created_at, id)` like the event list (M7b). `status` is optional. A new index
 `deliveries (endpoint_id, created_at desc, id desc)` serves the unfiltered list; the existing
 `deliveries_endpoint_status` serves the filtered one. Another tenant's endpoint returns `404`.
 
@@ -109,8 +109,10 @@ reads up to 4.3 million rows at its 50/s rate limit, on every page view.
   `ENDPOINT_DELETED` → skipped.
 - **Counted once:** the history writer inserts attempts with `on conflict do nothing`, and a batch can be
   processed twice after a rebalance. The counters are incremented only from the rows the insert actually added
-  (`returning`), in the same transaction, so a re-processed batch adds nothing. `dead` is incremented when a
-  delivery row first changes to `dead`.
+  (`returning`), in the same transaction, so a re-processed batch adds nothing. `dead` counts the attempt that ended its delivery as
+  `dead` (its `deliveryStatus`), counted once like every attempt; a delivery that dies again after a replay counts
+  again. (Counting the delivery row's change to `dead` instead would need `RETURNING` from the delivery upsert,
+  which is a JDBC batch.)
 - **Retention:** rows older than 7 days are deleted with the rest of the history.
 
 ## 4. Frontend (ADR-011)

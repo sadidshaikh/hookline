@@ -39,11 +39,39 @@ public class HistoryRepository {
                 < (excluded.replay_no,  (excluded.status  = 'succeeded')::int, excluded.attempt_count)
             """;
 
-    private static final String INSERT_ATTEMPT = """
-            insert into attempts (id, tenant_id, delivery_id, endpoint_id, replay_no, attempt_no, outcome, status_code,
-                                  latency_ms, error, response_snippet, started_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            on conflict (id) do nothing
+    /**
+     * Inserts a batch of attempts and adds the ones that were actually new to {@code endpoint_stats_hourly}
+     * (ADR-012). The batch arrives as one array per column. {@code inserted} returns only rows the insert added: an
+     * attempt already written by an earlier pass over the same Kafka batch conflicts and is left out, so it is
+     * never counted twice. If two writers race on the same batch (rebalance), the second insert waits on the primary
+     * key until the first commits, then conflicts: still counted once.
+     */
+    private static final String INSERT_ATTEMPTS_AND_COUNT = """
+            with batch as (
+              select * from unnest(?::uuid[], ?::uuid[], ?::uuid[], ?::uuid[], ?::int[], ?::int[], ?::text[],
+                                   ?::int[], ?::int[], ?::text[], ?::text[], ?::timestamptz[], ?::text[], ?::bool[])
+                as b(id, tenant_id, delivery_id, endpoint_id, replay_no, attempt_no, outcome,
+                     status_code, latency_ms, error, response_snippet, started_at, stats_class, made_dead)
+            ), inserted as (
+              insert into attempts (id, tenant_id, delivery_id, endpoint_id, replay_no, attempt_no, outcome,
+                                    status_code, latency_ms, error, response_snippet, started_at)
+              select id, tenant_id, delivery_id, endpoint_id, replay_no, attempt_no, outcome,
+                     status_code, latency_ms, error, response_snippet, started_at
+              from batch
+              on conflict (id) do nothing
+              returning id
+            )
+            insert into endpoint_stats_hourly as s (endpoint_id, hour, tenant_id, succeeded, failed, skipped, dead)
+            select b.endpoint_id, date_trunc('hour', b.started_at, 'UTC'), b.tenant_id,
+                   count(*) filter (where b.stats_class = 'SUCCEEDED'),
+                   count(*) filter (where b.stats_class = 'FAILED'),
+                   count(*) filter (where b.stats_class = 'SKIPPED'),
+                   count(*) filter (where b.made_dead)
+            from batch b join inserted i on i.id = b.id
+            group by b.endpoint_id, date_trunc('hour', b.started_at, 'UTC'), b.tenant_id
+            on conflict (endpoint_id, hour) do update set
+              succeeded = s.succeeded + excluded.succeeded, failed = s.failed + excluded.failed,
+              skipped = s.skipped + excluded.skipped, dead = s.dead + excluded.dead
             """;
 
     /** A 410 Gone disables the endpoint (FR-12). Only an active endpoint changes: a manual disable keeps its reason. */
@@ -89,20 +117,36 @@ public class HistoryRepository {
         });
     }
 
-    public void insertAttempts(List<AttemptRow> rows) {
-        batch(INSERT_ATTEMPT, rows, (ps, r) -> {
-            ps.setObject(1, r.id());
-            ps.setObject(2, r.tenantId());
-            ps.setObject(3, r.deliveryId());
-            ps.setObject(4, r.endpointId());
-            ps.setInt(5, r.replayNo());
-            ps.setInt(6, r.attemptNo());
-            ps.setString(7, r.outcome());
-            ps.setObject(8, r.statusCode(), Types.INTEGER);
-            ps.setObject(9, r.latencyMs(), Types.INTEGER);
-            ps.setString(10, r.error());
-            ps.setString(11, r.responseSnippet());
-            setTime(ps, 12, r.startedAt());
+    /** See {@link #INSERT_ATTEMPTS_AND_COUNT}. {@code rows} must not repeat an id (BatchCollapser.attempts). */
+    public void insertAttemptsAndCount(List<AttemptRow> rows) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        int n = rows.size();
+        Object[][] cols = new Object[14][n];
+        for (int i = 0; i < n; i++) {
+            AttemptRow r = rows.get(i);
+            cols[0][i] = r.id();
+            cols[1][i] = r.tenantId();
+            cols[2][i] = r.deliveryId();
+            cols[3][i] = r.endpointId();
+            cols[4][i] = r.replayNo();
+            cols[5][i] = r.attemptNo();
+            cols[6][i] = r.outcome();
+            cols[7][i] = r.statusCode();
+            cols[8][i] = r.latencyMs();
+            cols[9][i] = r.error();
+            cols[10][i] = r.responseSnippet();
+            cols[11][i] = r.startedAt() == null ? null : r.startedAt().toString(); // ISO-8601 UTC, cast in SQL
+            cols[12][i] = r.statsClass().name();
+            cols[13][i] = r.madeDead();
+        }
+        String[] types = {"uuid", "uuid", "uuid", "uuid", "int4", "int4", "text", "int4", "int4", "text", "text",
+                "text", "text", "bool"};
+        jdbc.update(INSERT_ATTEMPTS_AND_COUNT, ps -> {
+            for (int c = 0; c < cols.length; c++) {
+                ps.setArray(c + 1, ps.getConnection().createArrayOf(types[c], cols[c]));
+            }
         });
     }
 

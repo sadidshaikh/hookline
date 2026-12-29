@@ -28,6 +28,7 @@ with t as (select id from tenants where name = :'name')
 , d as (delete from deliveries where tenant_id in (select id from t))
 , e as (delete from events     where tenant_id in (select id from t))
 , n as (delete from endpoints  where tenant_id in (select id from t))
+, s as (delete from endpoint_stats_hourly where tenant_id in (select id from t))
 select 1;
 delete from applications where tenant_id in (select id from tenants where name = :'name');
 delete from tenants where name = :'name';

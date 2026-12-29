@@ -167,11 +167,13 @@ The plan, pages and API additions are in [08 — Dashboard](08-dashboard.md); de
 **Status: done.** Checked by hand against a running api: sign-in needs the header (403 without), unknown key 401, cookie `HttpOnly; SameSite=Strict`, 8 h, `Secure` outside `local`; cookie works on reads; a cookie `POST` without the header gets 403, with it 201; a Bearer key wins over a cookie and machine calls are unchanged; sign-out clears the cookie and the old cookie gets 401; a session expired in the database gets 401 once the 30 s cache lapses; only the SHA-256 is stored; the cleanup job deleted the expired row. The api module has no automated tests yet.
 
 ### M11b — Read routes for the UI (M)
-- [ ] `GET /v1/endpoints/{id}/deliveries` (status filter, keyset paging) and its index
-- [ ] `endpoint_stats_hourly`, written by the history writer from inserted rows only
-- [ ] `GET /v1/endpoints/{id}/stats`, `GET /v1/stats`; openapi
+- [x] `GET /v1/endpoints/{id}/deliveries` (status filter, keyset paging) and its index
+- [x] `endpoint_stats_hourly`, written by the history writer from inserted rows only
+- [x] `GET /v1/endpoints/{id}/stats`, `GET /v1/stats`; openapi
 
 **Done when:** stats after an S2 match the attempts table exactly, and re-processing a history batch leaves them unchanged.
+
+**Status: done.** S2 at 50/s, 3,002 events with the `noisy` endpoints (fast retries): the rollup matched a count of the raw rows on all 999 endpoint-hours (5,561 succeeded, 1,054 failed, 1,334 skipped, 398 dead). The `history` group was then rewound on `hookline.attempts` to the run's start and all 7,949 attempt records were processed again: every counter unchanged. Routes checked with curl: 24 hourly entries with zeros, `hours` 1–168, the 5 most-failing endpoints, status filter, paging two at a time with no repeats, 400 for a bad status or cursor, 404 for another tenant's endpoint. `EXPLAIN`: the unfiltered list scans `deliveries_endpoint_time`.
 
 ### M11c — Dashboard skeleton (M)
 - [ ] `dashboard/`: Vite, React, TypeScript, generated API client, layout, sign-in, sign-out, guard

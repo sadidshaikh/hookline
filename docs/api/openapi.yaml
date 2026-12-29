@@ -28,6 +28,8 @@ tags:
   - name: Endpoints
   - name: History
   - name: Replay
+  - name: Stats
+    description: Hourly delivery counts for the dashboard, from a rollup the history writer keeps (ADR-012).
 
 paths:
   /v1/apps/{appUid}/events:
@@ -430,6 +432,74 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /v1/endpoints/{endpointId}/deliveries:
+    parameters:
+      - $ref: '#/components/parameters/EndpointId'
+    get:
+      tags: [History]
+      summary: List deliveries to an endpoint, newest first
+      description: |
+        Ordered by the event's creation time. Includes deliveries that are still pending or retrying. History is
+        written a moment after delivery, so the newest results can lag by up to a second.
+      operationId: listEndpointDeliveries
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, retrying, succeeded, dead] }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of deliveries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Delivery' }
+                  nextCursor: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/endpoints/{endpointId}/stats:
+    parameters:
+      - $ref: '#/components/parameters/EndpointId'
+    get:
+      tags: [Stats]
+      summary: Hourly delivery counts of an endpoint
+      operationId: getEndpointStats
+      parameters:
+        - $ref: '#/components/parameters/Hours'
+      responses:
+        '200':
+          description: One entry per hour of the window, oldest first, zeros included.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EndpointStats' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/stats:
+    get:
+      tags: [Stats]
+      summary: Hourly delivery counts of the whole tenant
+      operationId: getTenantStats
+      parameters:
+        - $ref: '#/components/parameters/Hours'
+      responses:
+        '200':
+          description: Counts for all endpoints, the 5 with the most failed attempts, and how many are disabled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantStats' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
   /v1/session:
     post:
       tags: [Session]
@@ -525,6 +595,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    Hours:
+      name: hours
+      in: query
+      description: The window, ending with the current (still filling) hour. Up to 7 days, the history retention.
+      schema: { type: integer, minimum: 1, maximum: 168, default: 24 }
     Limit:
       name: limit
       in: query
@@ -672,6 +747,66 @@ components:
         nextAttemptAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+
+    HourStats:
+      type: object
+      required: [hour, succeeded, failed, skipped, dead]
+      properties:
+        hour: { type: string, format: date-time, description: Start of the hour, UTC. }
+        succeeded: { type: integer, description: Attempts the receiver accepted. }
+        failed:
+          type: integer
+          description: Attempts that made a call (or were blocked by the SSRF guard) and did not succeed.
+        skipped:
+          type: integer
+          description: Attempts that made no call (circuit open, endpoint disabled or deleted).
+        dead: { type: integer, description: Deliveries that became dead in this hour. }
+
+    StatsTotals:
+      type: object
+      required: [succeeded, failed, skipped, dead, successRate]
+      properties:
+        succeeded: { type: integer }
+        failed: { type: integer }
+        skipped: { type: integer }
+        dead: { type: integer }
+        successRate:
+          type: [number, 'null']
+          description: succeeded / (succeeded + failed), 0 to 1. Skipped attempts are left out. Null when both are 0.
+
+    EndpointStats:
+      type: object
+      required: [endpointId, hours, totals, series]
+      properties:
+        endpointId: { type: string, format: uuid }
+        hours: { type: integer }
+        totals: { $ref: '#/components/schemas/StatsTotals' }
+        series:
+          type: array
+          items: { $ref: '#/components/schemas/HourStats' }
+
+    TenantStats:
+      type: object
+      required: [hours, totals, series, topFailing, disabledEndpoints]
+      properties:
+        hours: { type: integer }
+        totals: { $ref: '#/components/schemas/StatsTotals' }
+        series:
+          type: array
+          items: { $ref: '#/components/schemas/HourStats' }
+        topFailing:
+          type: array
+          description: Up to 5 endpoints with the most failed attempts in the window (at least one each).
+          items:
+            type: object
+            required: [endpointId, url, failed, succeeded, successRate]
+            properties:
+              endpointId: { type: string, format: uuid }
+              url: { type: [string, 'null'], description: Null if the endpoint has been deleted since. }
+              failed: { type: integer }
+              succeeded: { type: integer }
+              successRate: { type: [number, 'null'] }
+        disabledEndpoints: { type: integer }
 
     Attempt:
       type: object

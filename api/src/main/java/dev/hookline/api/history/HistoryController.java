@@ -10,6 +10,7 @@ import dev.hookline.api.history.HistoryViews.EventView;
 import dev.hookline.api.web.Page;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Pattern;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +52,15 @@ public class HistoryController {
     @GetMapping("/v1/events/{eventId}/deliveries")
     Map<String, List<DeliveryView>> listDeliveries(@CurrentTenant Tenant tenant, @PathVariable UUID eventId) {
         return Map.of("data", history.listDeliveries(tenant, eventId));
+    }
+
+    @GetMapping("/v1/endpoints/{endpointId}/deliveries")
+    Page<DeliveryView> listEndpointDeliveries(
+            @CurrentTenant Tenant tenant, @PathVariable UUID endpointId,
+            @RequestParam(required = false) @Pattern(regexp = "pending|retrying|succeeded|dead") String status,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "50") @Min(1) @Max(200) int limit) {
+        return history.listEndpointDeliveries(tenant, endpointId, status, cursor, limit);
     }
 
     @GetMapping("/v1/deliveries/{deliveryId}")

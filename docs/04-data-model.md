@@ -106,6 +106,22 @@ create table attempts (
   started_at        timestamptz not null
 );
 create index attempts_delivery on attempts (delivery_id, started_at);
+
+-- M11b: an endpoint's delivery list, unfiltered
+create index deliveries_endpoint_time on deliveries (endpoint_id, created_at desc, id desc);
+
+-- M11b, ADR-012: hourly counters for the dashboard, kept by the history writer
+create table endpoint_stats_hourly (
+  endpoint_id  uuid not null,
+  hour         timestamptz not null,           -- start of the hour, UTC (the attempt's started_at)
+  tenant_id    uuid not null,
+  succeeded    bigint not null default 0,      -- attempts SUCCEEDED
+  failed       bigint not null default 0,      -- attempts that made a call (or were blocked) and did not succeed
+  skipped      bigint not null default 0,      -- attempts that made no call
+  dead         bigint not null default 0,      -- attempts that ended their delivery as dead
+  primary key (endpoint_id, hour)
+);
+create index endpoint_stats_tenant_hour on endpoint_stats_hourly (tenant_id, hour);
 ```
 
 ### Why these keys and indexes
@@ -114,7 +130,9 @@ create index attempts_delivery on attempts (delivery_id, started_at);
 |---|---|
 | List events of an app, newest first, with cursor | `events_app_time` |
 | Deliveries of one event | `deliveries_event` |
-| Dead deliveries of an endpoint since a time (bulk replay), endpoint delivery list | `deliveries_endpoint_status` |
+| Dead deliveries of an endpoint since a time (bulk replay), endpoint delivery list filtered by status | `deliveries_endpoint_status` |
+| Endpoint delivery list, all statuses, newest first, with cursor (M11b) | `deliveries_endpoint_time` |
+| Hourly stats of an endpoint / of a tenant (M11b) | primary key of `endpoint_stats_hourly` / `endpoint_stats_tenant_hour` |
 | Attempts of one delivery | `attempts_delivery` |
 | Active endpoints of an app (fan-out cache load) | `endpoints_app_active` |
 
@@ -127,6 +145,13 @@ Event paging (M7b): the event list pages on `(created_at, id)`, not on the id al
 Rows arrive at least once and out of order. Each write is an **idempotent upsert**:
 
 - **events and attempts:** `insert … on conflict (id) do nothing`. A duplicate message writes nothing.
+- **endpoint_stats_hourly (counters):** a counter can't be made idempotent by an upsert of its own, since adding twice is
+  wrong. So the attempts are inserted in a CTE with `returning id`, and the same statement adds to the counters only
+  the attempts that insert returned: a re-processed batch returns none. One statement:
+  `with batch as (select * from unnest(…arrays…)), inserted as (insert into attempts … on conflict do nothing
+  returning id) insert into endpoint_stats_hourly … from batch join inserted … on conflict (endpoint_id, hour) do
+  update set succeeded = s.succeeded + excluded.succeeded, …`. Two writers racing on the same batch (rebalance):
+  the second insert waits on the primary key, then conflicts, so it returns nothing and counts nothing.
 - **deliveries:** one ordering rule for every update. Each change carries a *precedence key* `(replay_no, succeeded ? 1 : 0, attempt_count)`; a row is only overwritten by a change with a higher key.
 
 ```sql
@@ -148,6 +173,8 @@ What the rule guarantees:
 - A late "pending" row (from `deliveries`) never overwrites a result that already arrived from `attempts`.
 - Within one replay cycle, `succeeded` is never overwritten by a later failure (a duplicate run after a crash can't undo a success).
 - A replay (higher `replay_no`) always resets the row to `pending`.
+
+Event paging and the endpoint delivery list (M11b) use the same `(created_at, id)` keyset: delivery ids are derived from event and endpoint, so not time-ordered either.
 
 Postgres refuses to update the same row twice in one multi-row statement, so the writer first collapses each batch to one change per delivery ID, using the same precedence key.
 

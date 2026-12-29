@@ -5,7 +5,10 @@ info:
   description: |
     Tenant-facing API of Hookline, a webhook delivery platform.
 
-    - Every call needs `Authorization: Bearer <api key>`.
+    - Every call needs `Authorization: Bearer <api key>`, or, from the dashboard, the session cookie set by
+      `POST /v1/session` (docs/08-dashboard.md). A request with both is authenticated by the API key.
+    - With the session cookie, every `POST`, `PATCH` and `DELETE` (sign-in included) must also send
+      `X-Hookline-Client: dashboard`; without it the request gets `403`. API-key calls don't need it.
     - Errors use `application/problem+json` (RFC 9457).
     - Lists use cursor pagination: pass `nextCursor` from a response as `cursor` to get the next page.
     - Resources of other tenants are reported as `404`, never `403`, so their existence is not leaked.
@@ -15,8 +18,11 @@ servers:
     description: Local (Docker Compose)
 security:
   - apiKey: []
+  - sessionCookie: []
 
 tags:
+  - name: Session
+    description: Dashboard sign-in. Machine clients use the API key directly and never need these.
   - name: Ingest
   - name: Applications
   - name: Endpoints
@@ -424,14 +430,86 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /v1/session:
+    post:
+      tags: [Session]
+      summary: Sign in to the dashboard
+      description: |
+        Exchanges the tenant's API key for a session. The key is checked and then discarded; the response sets an
+        `HttpOnly`, `SameSite=Strict` cookie `hookline_session` that lasts 8 hours (`Secure` outside local mode).
+        Needs `X-Hookline-Client: dashboard`.
+      operationId: signIn
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ClientHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignInRequest' }
+      responses:
+        '200':
+          description: Signed in. The cookie is in `Set-Cookie`.
+          headers:
+            Set-Cookie: { schema: { type: string }, description: '`hookline_session=…; HttpOnly; SameSite=Strict; …`' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/MissingClientHeader' }
+    get:
+      tags: [Session]
+      summary: The current dashboard session
+      description: The dashboard calls this on load to find out whether it is signed in.
+      operationId: getSession
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: The request was authenticated by an API key, which has no session.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      tags: [Session]
+      summary: Sign out
+      description: Ends the session and clears the cookie. Other api instances may accept the session for up to 30 s more.
+      operationId: signOut
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ClientHeader'
+      responses:
+        '204': { description: Signed out; the cookie is cleared. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/MissingClientHeader' }
+
 components:
   securitySchemes:
     apiKey:
       type: http
       scheme: bearer
       description: Tenant API key, e.g. `hk_…`. Stored by Hookline only as a SHA-256 hash.
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: hookline_session
+      description: 'Dashboard session from `POST /v1/session`. Changing requests also need `X-Hookline-Client: dashboard`.'
 
   parameters:
+    ClientHeader:
+      name: X-Hookline-Client
+      in: header
+      required: true
+      description: Must be `dashboard`. Proves the request comes from the dashboard's own scripts (CSRF protection).
+      schema: { type: string, const: dashboard }
     AppUid:
       name: appUid
       in: path
@@ -464,7 +542,12 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     Unauthorized:
-      description: Missing or unknown API key.
+      description: Missing or unknown API key, or no valid session (expired or signed out).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    MissingClientHeader:
+      description: 'A cookie-authenticated change (or sign-in) without `X-Hookline-Client: dashboard`.'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -475,6 +558,17 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
 
   schemas:
+    SignInRequest:
+      type: object
+      required: [apiKey]
+      properties:
+        apiKey: { type: string, description: 'The tenant API key, `hk_…`.' }
+    Session:
+      type: object
+      required: [tenantName, expiresAt]
+      properties:
+        tenantName: { type: string }
+        expiresAt: { type: string, format: date-time }
     SendEventRequest:
       type: object
       required: [eventType, payload]

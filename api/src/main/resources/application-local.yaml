@@ -1,6 +1,8 @@
 # Local development: receivers run on this machine (mock-receiver on localhost:8090) over plain http.
 # Never use this profile in a shared or public environment: it lets endpoints point at localhost.
 hookline:
+  session:
+    secure-cookie: false      # local runs on plain http; a Secure cookie would never be sent back
   ssrf:
     allow-http: true
     allowed-hosts:

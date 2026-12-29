@@ -47,6 +47,15 @@ create table endpoints (
   updated_at          timestamptz not null default now()
 );
 create index endpoints_app_active on endpoints (app_id) where status = 'active';
+
+-- M11a (V2): dashboard sessions (08 §3.1, ADR-010). Only the session id's SHA-256 is stored.
+create table dashboard_sessions (
+  token_hash  text primary key,
+  tenant_id   uuid not null references tenants(id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  expires_at  timestamptz not null              -- 8 h after sign-in; expired rows deleted every 10 min
+);
+create index dashboard_sessions_expiry on dashboard_sessions (expires_at);
 ```
 
 ## 2. History tables

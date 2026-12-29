@@ -346,7 +346,7 @@ Gradle multi-module:
 | Module | Main packages / classes |
 |---|---|
 | `common` | `messages` (`EventMessage`, `DeliveryMessage`, `AttemptMessage`), `ids` (`Ids.deliveryId`, `Ids.eventIdForKey`), `signing` (`WebhookSigner`, `WebhookVerifier`), `ssrf` (`AddressPolicy`, `UrlValidator`), `topics` (topic names) |
-| `api` | `auth` (`ApiKeyFilter`, `TenantCache`), `ingest` (`EventController`, `IdempotencyService`, `EventPublisher`), `management` (apps, endpoints), `history` (`HistoryController`, `HistoryService`, `HistoryRepository`: events, deliveries, attempts; cursor pagination), `replay` (`ReplayService`) |
+| `api` | `auth` (`TenantAuthFilter`: API key or dashboard session; `TenantCache`; `Sessions`, `SessionController`), `ingest` (`EventController`, `IdempotencyService`, `EventPublisher`), `management` (apps, endpoints), `history` (`HistoryController`, `HistoryService`, `HistoryRepository`: events, deliveries, attempts; cursor pagination), `replay` (`ReplayService`) |
 | `worker` | `fanout` (`FanoutListener`, `EndpointCache`); `delivery` (`DeliveryConsumerLoop`, `OffsetTracker`, `PartitionPauser`, `DeliveryProcessor`, `Gate` (Lua), `WebhookHttpClient`, `SafeDnsResolver`, `ResultClassifier`, `Router`, `RetrySchedule`); `history` (`HistoryListeners`, `BatchCollapser`, `HistoryRepository`) |
 | `mock-receiver` | Modes by path: `/ok`, `/slow?ms=`, `/flaky?fail=`, `/down`, `/limit?rps=`, `/gone`. Verifies every signature; counts unique and duplicate `webhook-id`s in Redis |
 

@@ -76,7 +76,8 @@ All of them go into `openapi.yaml` before code, like the rest of the API.
   api instance takes up to 30 s to reach the others. `POST /v1/session` itself needs no prior authentication.
 - **CSRF:** `SameSite=Strict` already stops other sites' pages from sending the cookie. As a second layer, any
   request authenticated by the cookie that changes something (`POST`, `PATCH`, `DELETE`) must carry the header
-  `X-Hookline-Client: dashboard`. A form on another site can't add custom headers, and a script on another site
+  `X-Hookline-Client: dashboard`. Sign-in (`POST /v1/session`) needs the header too, though it has no cookie yet:
+  otherwise a page on another site could sign the browser into the attacker's own tenant ("login CSRF"). A form on another site can't add custom headers, and a script on another site
   can't either without a CORS preflight, which the api never approves.
 - **Brute force:** API keys are 32 random bytes, so guessing is not a practical attack. Failed sign-ins are logged
   (never the key) and counted in a metric.

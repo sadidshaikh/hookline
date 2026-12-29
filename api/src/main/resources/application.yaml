@@ -48,6 +48,10 @@ hookline:
     publish-timeout: 5s
     pending-ttl: 60s
     done-ttl: 24h
+  session:                    # dashboard sign-in (docs/08 §3.1)
+    lifetime: 8h
+    secure-cookie: true
+    cache-ttl: 30s
   ssrf:
     allow-http: false
     allowed-hosts: []

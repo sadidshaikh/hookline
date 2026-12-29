@@ -158,11 +158,13 @@ History is written by the worker a moment after ingest, so a just-sent event can
 The plan, pages and API additions are in [08 — Dashboard](08-dashboard.md); decisions in ADR-010, 011, 012.
 
 ### M11a — Sessions (M)
-- [ ] `dashboard_sessions` migration; `POST`, `GET`, `DELETE /v1/session`; openapi
-- [ ] Authentication filter accepts a `Bearer` key or the session cookie; CSRF header on changing requests
-- [ ] Expired-session cleanup job; failed sign-in metric
+- [x] `dashboard_sessions` migration; `POST`, `GET`, `DELETE /v1/session`; openapi
+- [x] Authentication filter accepts a `Bearer` key or the session cookie; CSRF header on changing requests
+- [x] Expired-session cleanup job; failed sign-in metric
 
 **Done when:** sign-in with curl gets a cookie that works on `GET /v1/apps`; a `POST` without the header gets `403`; sign-out ends the session; an expired session gets `401`.
+
+**Status: done.** Checked by hand against a running api: sign-in needs the header (403 without), unknown key 401, cookie `HttpOnly; SameSite=Strict`, 8 h, `Secure` outside `local`; cookie works on reads; a cookie `POST` without the header gets 403, with it 201; a Bearer key wins over a cookie and machine calls are unchanged; sign-out clears the cookie and the old cookie gets 401; a session expired in the database gets 401 once the 30 s cache lapses; only the SHA-256 is stored; the cleanup job deleted the expired row. The api module has no automated tests yet.
 
 ### M11b — Read routes for the UI (M)
 - [ ] `GET /v1/endpoints/{id}/deliveries` (status filter, keyset paging) and its index

@@ -7,7 +7,7 @@ import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.method.support.ModelAndViewContainer;
 
-/** Supplies {@code @CurrentTenant Tenant} parameters from the attribute {@link ApiKeyFilter} set. */
+/** Supplies {@code @CurrentTenant Tenant} parameters from the attribute {@link TenantAuthFilter} set. */
 public class CurrentTenantResolver implements HandlerMethodArgumentResolver {
 
     @Override
@@ -18,7 +18,7 @@ public class CurrentTenantResolver implements HandlerMethodArgumentResolver {
     @Override
     public Tenant resolveArgument(MethodParameter parameter, ModelAndViewContainer mav, NativeWebRequest request,
                                   WebDataBinderFactory binderFactory) {
-        Object tenant = request.getAttribute(ApiKeyFilter.TENANT_ATTRIBUTE, RequestAttributes.SCOPE_REQUEST);
+        Object tenant = request.getAttribute(TenantAuthFilter.TENANT_ATTRIBUTE, RequestAttributes.SCOPE_REQUEST);
         if (tenant == null) {
             // Only possible if a controller outside /v1/** asks for a tenant: a programming error.
             throw new IllegalStateException("No authenticated tenant for this request");

@@ -128,12 +128,14 @@ History is written by the worker a moment after ingest, so a just-sent event can
 
 ## M8 — Local load testing (M)
 
-- [ ] Seed script (5,000 apps, ~10,000 endpoints, secrets into the receiver's Redis)
-- [ ] k6 scripts for S1–S6; `reconcile.sql` and checks R1–R5
-- [ ] Run every scenario at a low rate on the laptop; fix what breaks
-- [ ] First `BENCHMARKS.md` entries (marked "laptop, not headline")
+- [x] Seed script (5,000 apps, ~10,000 endpoints, secrets into the receiver's Redis)
+- [x] k6 scripts for S1–S6; `reconcile.sql` and checks R1–R5
+- [x] Run every scenario at a low rate on the laptop; fix what breaks
+- [x] First `BENCHMARKS.md` entries (marked "laptop, not headline")
 
 **Done when:** a 100,000-event S2 on the laptop reconciles with 0 lost.
+
+**Status: done.** The S2 run aimed at 100,000 events: 99,578 were sent and accepted (k6 dropped 423 on the client), and all 199,199 deliveries reconciled with 0 lost and 0 duplicates. S3–S6 also reconcile with 0 lost. Fixed on the way: per-route connection limit starving endpoints on a shared host (duplicates in S3), the `fast-retries` circuit outlasting its retry ladder (S6 replays dying unsent), and several script bugs (`BENCHMARKS.md` has each run, failed ones included). Not measured on the laptop: max throughput (S1 failed its first step, 50/s, twice: the laptop's noise floor, Redis stalls in a CPU-starved Docker VM, is above its p99 limit) and end-to-end p99 per run; both come from M9.
 
 ## M9 — Cloud benchmark (M)
 

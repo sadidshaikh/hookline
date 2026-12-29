@@ -82,6 +82,13 @@ Keys: `mr:secret:<n>` (secret of receiver `n`; `scripts/register-receiver-secret
 
 On the laptop every scenario runs at a low rate to check the scripts work. Headline numbers come only from the benchmark environment.
 
+How the scripts run them (M8; usage in [`loadtest/README.md`](../loadtest/README.md)):
+
+- **S1 judges each step on its own requests.** k6 evaluates a threshold over every sample since the run started, so a single p99 threshold trips only once the slow step drags the whole run's p99 over it, a step or more late. Each request is tagged with its step, and each step has its own p99 and error-rate thresholds, checked from 30 s into the step.
+- **Every run starts with clean endpoint state.** `run.sh` deletes the circuit, in-flight and rate-limit keys of the load-test tenant's endpoints first. Without that, circuits that S3 opened on purpose were still open in the next S4 and killed deliveries there.
+- **S3 and S6 use the `fast-retries` profile**, whose circuit timing shrinks with its retry ladder (04-LLD §4.1).
+- **Local differences:** Redis is frozen for 20 s instead of restarted (the receiver's ledger shares that Redis locally and keeps nothing on disk); the broker kill needs the 3-broker compose; the Mac is kept awake for the run (`caffeinate`), since a sleeping laptop stalls requests for minutes.
+
 ## 4. Proving zero loss (reconciliation)
 
 After the backlog drains, `loadtest/reconcile.sql` plus the receiver's counters check:
@@ -95,6 +102,8 @@ After the backlog drains, `loadtest/reconcile.sql` plus the receiver's counters 
 | R5 | Receiver `bad_signature` | = 0 |
 
 **Lost** = shortfall in R1 + R2 + R4. **Duplicate rate** = receiver `duplicate` ÷ `unique`. Both go into `BENCHMARKS.md` for every run.
+
+**Late deliveries.** The receiver can count more than Hookline's `succeeded`: when a call hits the 15 s deadline after the receiver already accepted it, the webhook arrived but Hookline records a failure, and if the retries also fail the delivery ends dead. When dead deliveries cover the difference, R4 reports them as late, not as a mismatch. They are not lost, and they are reported separately (seen in M8's first S4: the Redis freeze also froze the local receiver).
 
 ## 5. Benchmark environment
 

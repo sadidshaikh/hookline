@@ -36,6 +36,9 @@ public record WorkerProperties(
      * @param consumers     consumer loops per instance, one platform thread each
      * @param window        records per partition polled but not committable before the partition is paused
      * @param shutdownGrace how long revoke and shutdown wait for in-flight records
+     * @param maxConnectionsPerRoute HTTP connections to one host:port. As high as the total on purpose (M8): many
+     *                      endpoints can share a host, and a lower limit let one hanging endpoint starve the healthy
+     *                      ones on that host. The per-endpoint limit is the in-flight lease in Redis (cap 25).
      */
     public record Delivery(
             @DefaultValue("4") int consumers,
@@ -45,7 +48,7 @@ public record WorkerProperties(
             @DefaultValue("20s") Duration shutdownGrace,
             @DefaultValue("5s") Duration connectTimeout,
             @DefaultValue("15s") Duration totalTimeout,
-            @DefaultValue("25") int maxConnectionsPerRoute,
+            @DefaultValue("10000") int maxConnectionsPerRoute,
             @DefaultValue("10000") int maxConnectionsTotal) {
     }
 

@@ -187,5 +187,5 @@ One entry per important design choice: the context, the options, what was chosen
 
 **Consequences.**
 - The check and the connection use the same DNS answer: rebinding is closed.
-- Per-route connection limits double as the per-endpoint in-flight cap.
+- ~~Per-route connection limits double as the per-endpoint in-flight cap.~~ Revised in M8: endpoints that share a host share a route, so the per-route limit let one endpoint starve others on its host and caused duplicate deliveries (04-LLD §4.8, connection pool). The per-route limit is now as high as the total; the Redis lease is the per-endpoint cap.
 - One extra dependency.

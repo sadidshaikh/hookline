@@ -4,7 +4,10 @@ import dev.hookline.common.signing.WebhookHeaders;
 import dev.hookline.common.signing.WebhookSecret;
 import dev.hookline.common.signing.WebhookVerificationException;
 import dev.hookline.common.signing.WebhookVerifier;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -20,6 +23,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Plays thousands of merchants: the URL path picks the behaviour, {@code n} picks the receiver (and its secret)
@@ -48,11 +53,15 @@ public class ReceiverController {
 
     private final ReceiverLedger ledger;
     private final WebhookVerifier verifier = new WebhookVerifier();
+    private final JsonMapper json;
+    private final MeterRegistry meters;
     /** /limit: receiver → current one-second window. In memory: one mock-receiver instance per test. */
     private final Map<String, Window> windows = new ConcurrentHashMap<>();
 
-    public ReceiverController(ReceiverLedger ledger) {
+    public ReceiverController(ReceiverLedger ledger, JsonMapper json, MeterRegistry meters) {
         this.ledger = ledger;
+        this.json = json;
+        this.meters = meters;
     }
 
     /** The webhook headers and body, as received. */
@@ -155,11 +164,32 @@ public class ReceiverController {
     }
 
     private ResponseEntity<Void> respond(String mode, Webhook webhook, int status) {
-        if (status >= 200 && status < 300) {
-            ledger.recordId(webhook.id());
+        if (status >= 200 && status < 300 && ledger.recordId(webhook.id())) {
+            recordLatency(mode, webhook);
         }
         ledger.count(mode + "." + status);
         return ResponseEntity.status(status).build();
+    }
+
+    /**
+     * End-to-end latency as a merchant sees it (06 §2, item 3): now minus the event's {@code timestamp} in the body,
+     * which is when Hookline accepted the event. Recorded once per webhook, when it is first accepted, so a flaky
+     * mode's latency includes its retries. Comparing {@code mode="ok"} between runs with and without broken
+     * endpoints is how NFR-4 (isolation) is measured. Across machines this needs synced clocks (NTP).
+     */
+    private void recordLatency(String mode, Webhook webhook) {
+        try {
+            JsonNode timestamp = json.readTree(webhook.body()).get("timestamp");
+            if (timestamp != null) {
+                Duration latency = Duration.between(Instant.parse(timestamp.asString()), Instant.now());
+                Timer.builder("mockreceiver.e2e.latency")
+                        .description("Event accepted by Hookline → first accepted here, per receiver mode")
+                        .tag("mode", mode).publishPercentileHistogram().register(meters)
+                        .record(latency.isNegative() ? Duration.ZERO : latency);
+            }
+        } catch (RuntimeException e) {
+            log.warn("Receiver {}: no readable timestamp in webhook {}: {}", webhook.n(), webhook.id(), e.getMessage());
+        }
     }
 
     private boolean verified(Webhook webhook) {

@@ -22,3 +22,6 @@ bin/
 # Load-test and benchmark output
 k6-results/
 *.log
+
+# Load-test run state: API key, tenant id, k6 summaries
+loadtest/.run/

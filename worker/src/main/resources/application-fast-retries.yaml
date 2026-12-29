@@ -5,3 +5,9 @@ hookline:
     delays: [1s, 2s, 5s, 10s, 20s]
   deferred:
     delay: 1s
+  # The circuit shrinks with the ladder. Rule: open-max < the last retry gap, so a try always comes after the longest
+  # open period ends (production: 30 m < 5 h). With the default 60 s doubling, a replay right after an outage could
+  # spend the whole 38 s ladder inside one open period and die again unsent (found in M8, S6).
+  circuit:
+    open-base: 2s
+    open-max: 15s

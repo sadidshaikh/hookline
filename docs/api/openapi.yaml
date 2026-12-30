@@ -214,7 +214,7 @@ paths:
                   - type: object
                     required: [secret]
                     properties:
-                      secret: { type: string, examples: ['whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw'] }
+                      secret: { type: string, examples: ['whsec_<base64 secret, shown once>'] }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }

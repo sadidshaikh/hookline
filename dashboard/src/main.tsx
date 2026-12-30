@@ -4,8 +4,11 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { isRetryable, setUnauthorizedHandler } from "@/api/client";
 import { SESSION_KEY } from "@/auth/session";
+import { initTheme } from "@/lib/theme";
 import { routes } from "@/routes";
 import "./index.css";
+
+initTheme();
 
 const queryClient = new QueryClient({
   defaultOptions: {

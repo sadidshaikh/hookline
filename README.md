@@ -6,7 +6,8 @@ hours, rate-limited and circuit-broken per endpoint, kept in a full history, and
 lost, and this is checked, not assumed: every load test ends with a reconciliation that counts what went in
 against what the receivers got.
 
-Java 25 · Spring Boot 4 · Apache Kafka · PostgreSQL · Redis (Lua) · Micrometer, Prometheus, Grafana · k6
+Java 25 · Spring Boot 4 · Apache Kafka · PostgreSQL · Redis (Lua) · Micrometer, Prometheus, Grafana · k6 ·
+React + TypeScript dashboard
 
 ## What it does
 
@@ -24,6 +25,14 @@ Java 25 · Spring Boot 4 · Apache Kafka · PostgreSQL · Redis (Lua) · Microme
   response). Replay one delivery, or every dead delivery of an endpoint since a given time.
 - **SSRF protection:** HTTPS only, no redirects, and a DNS resolver that refuses private, loopback and metadata
   addresses, used for the connection itself so DNS rebinding can't get around it.
+- **Web dashboard** for the tenant, built into the api: applications, endpoints and their health, events,
+  deliveries with every attempt, and every action (send a test event, replay, edit, disable). Sign-in is the
+  tenant's API key, exchanged for an HttpOnly session cookie; the key never reaches browser storage.
+
+<p>
+  <img src="docs/screenshots/dashboard-overview.jpg" width="49%" alt="Dashboard overview: success rate, attempts per hour, endpoints failing most">
+  <img src="docs/screenshots/dashboard-delivery.jpg" width="49%" alt="A dead delivery: two HTTP 503s, then attempts skipped while the circuit was open">
+</p>
 
 ## Architecture
 
@@ -106,7 +115,8 @@ by Gradle if missing. Commands run from the repository root.
 docker compose -f deploy/compose/compose.yaml up -d
 ```
 
-If a port is taken, set it before `up` and keep it set for the services, e.g. `export HOOKLINE_REDIS_PORT=6380`.
+If a port is taken, set it before `up` and keep it set for the services, e.g. `export HOOKLINE_POSTGRES_PORT=5433`
+or `HOOKLINE_REDIS_PORT=6380` (Kafka stays on 9094).
 
 **2. The three services**, each in its own terminal:
 
@@ -162,7 +172,19 @@ The delivery shows `"status":"succeeded"`, and `curl -s localhost:8090/stats` sh
 endpoint at `/down/2` instead to watch retries and the circuit breaker, then replay it. The full API is in
 [openapi.yaml](docs/api/openapi.yaml).
 
-**4. A small load test with zero-loss check** (S2 at 50 events/s, 3,000 events, about 2 minutes):
+**4. The dashboard.** Open [localhost:8080/dashboard](http://localhost:8080/dashboard) and sign in with the same
+key. The overview shows the delivery above; Applications → ShoeStore → Events → the event shows it `succeeded`.
+Everything from step 3 can be done there too: create an application, add an endpoint (its secret is shown once:
+pipe it to `scripts/register-receiver-secret.sh` as above), send a test event, watch the attempts, replay.
+`./gradlew build` builds it into the api jar (Node is downloaded by Gradle); `-PskipDashboard` skips it. To work on
+it: `cd dashboard && npm run dev` (port 5173, calls the api on 8080).
+
+<p>
+  <img src="docs/screenshots/dashboard-endpoint.jpg" width="49%" alt="An endpoint's page: settings, 24-hour health and chart">
+  <img src="docs/screenshots/dashboard-overview-dark.jpg" width="49%" alt="The overview in the dark theme">
+</p>
+
+**5. A small load test with zero-loss check** (S2 at 50 events/s, 3,000 events, about 2 minutes):
 
 ```bash
 loadtest/seed.sh
@@ -192,6 +214,7 @@ Redis (Docker needed).
 | `api` | management, ingest, history and replay API; owns the database schema (Flyway) |
 | `worker` | fan-out, delivery engine, retry tiers, history writer |
 | `mock-receiver` | fake receivers for tests and load tests |
+| `dashboard` | the web dashboard (React, TypeScript, Vite); served by the api at `/dashboard` |
 | `deploy/compose` | local stack; `compose.cluster.yaml` adds 3 Kafka brokers |
 | `loadtest` | seed, k6 scenarios S1–S6, reconciliation |
 | `docs` | the design, written before the code and kept in step with it |
@@ -202,11 +225,13 @@ Redis (Docker needed).
 [Architecture](docs/03-architecture.md) · [Data model](docs/04-data-model.md) ·
 [Low-level design](docs/04-low-level-design.md) · [API](docs/api/openapi.yaml) ·
 [Failure modes and security](docs/05-failure-modes-and-security.md) ·
-[Testing and load testing](docs/06-testing-and-load-testing.md) · [Decisions (ADRs)](docs/DECISIONS.md) ·
+[Testing and load testing](docs/06-testing-and-load-testing.md) · [Dashboard](docs/08-dashboard.md) ·
+[Decisions (ADRs)](docs/DECISIONS.md) ·
 [Backlog](docs/07-backlog.md)
 
 ## Status
 
-Milestones M0–M8 are done: every must-have requirement is built, tested and load-tested locally. Not done yet:
+Milestones M0–M8 are done: every must-have requirement is built, tested and load-tested locally. The web
+dashboard (M11) is done. Not done yet:
 the cloud benchmark (M9), a demo recording, and two could-haves (signing-secret rotation, auto-disabling an
 endpoint that has failed for days).

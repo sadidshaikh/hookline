@@ -192,10 +192,12 @@ The plan, pages and API additions are in [08 — Dashboard](08-dashboard.md); de
 **Status: done.** Walked in a browser against the built jar, worker on `fast-retries`, mock receiver: created ShoeStore (uid suggested from the name) and an endpoint (a missing scheme caught by the form, a private address rejected by the API's SSRF check on the URL field; the secret dialog can't be dismissed until "I've stored it"); sent a test event and watched its delivery live (first delivery died with 401 because the receiver lacked the secret; replaying it succeeded as "Replay 1"); broke the endpoint (`/down`), 5 more events retried and then showed `skipped circuit open` attempts and went dead; fixed the URL and bulk-replayed: all 5 succeeded. Also: disable/enable, events filter from the URL, the Dead filter from the URL, delete with typed confirmation, an event whose endpoint was deleted, a session ended in the database mid-page (the page went to sign-in with `next` set), the session surviving an api restart. No CSP violations. The first test event was sent from the browser; the 5 for the broken endpoint were sent with curl, to get enough failures for the circuit quickly.
 
 ### M11e — Overview and finish (S)
-- [ ] Overview page and health charts; empty, loading and error states; dark theme
-- [ ] README section with screenshots
+- [x] Overview page and health charts; empty, loading and error states; dark theme
+- [x] README section with screenshots
 
 **Done when:** someone new can follow the README to a signed-in dashboard showing a delivered test event.
+
+**Status: done.** Followed the README from a stopped stack with its own commands on the default ports: infrastructure, the three services (`bootRun`, which builds the dashboard), `create-tenant.sh`, the app, endpoint, secret and event from step 3: the delivery `succeeded` on the first attempt. Signed in to the dashboard with that key: the overview showed it, with tiles matching `GET /v1/stats`. Then added a `/down/2` endpoint: the overview, the endpoint chart and the delivery timeline (503s, then skipped while the circuit was open) are the README's screenshots. Also checked: the 7-day window from the URL, light and dark themes, the chart tooltip, the empty overview of a new tenant, no CSP violations. Found on the way: the services did not read `HOOKLINE_POSTGRES_PORT`, so the README's "port taken" advice failed for Postgres; they read it now.
 
 ## Later (only after M10)
 

@@ -5,7 +5,7 @@ spring:
     virtual:
       enabled: true
   datasource:
-    url: jdbc:postgresql://localhost:5432/hookline?reWriteBatchedInserts=true
+    url: jdbc:postgresql://localhost:${HOOKLINE_POSTGRES_PORT:5432}/hookline?reWriteBatchedInserts=true
     username: hookline
     password: hookline
     hikari:

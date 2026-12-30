@@ -80,6 +80,7 @@ export function useEndpoint(endpointId: string | undefined) {
 
 export function useEndpointStats(endpointId: string, hours = 24) {
   return useQuery({
+    placeholderData: keepPreviousData,
     queryKey: ["endpointStats", endpointId, hours],
     queryFn: () =>
       body(api.GET("/v1/endpoints/{endpointId}/stats", { params: { path: { endpointId }, query: { hours } } })),
@@ -253,5 +254,16 @@ export function useReplayDelivery(deliveryId: string) {
         qc.invalidateQueries({ queryKey: ["endpointDeliveries"] }),
         qc.invalidateQueries({ queryKey: ["eventDeliveries"] }),
       ]),
+  });
+}
+
+// ---- Overview ----
+
+export function useTenantStats(hours: number) {
+  return useQuery({
+    queryKey: ["tenantStats", hours],
+    queryFn: () => body(api.GET("/v1/stats", { params: { query: { hours } } })),
+    refetchInterval: LIST_REFRESH,
+    placeholderData: keepPreviousData,
   });
 }

@@ -6,23 +6,31 @@ import { AppsPage } from "@/pages/apps/AppsPage";
 import { DeliveryPage } from "@/pages/deliveries/DeliveryPage";
 import { EndpointPage } from "@/pages/endpoints/EndpointPage";
 import { EventPage } from "@/pages/events/EventPage";
+import { CrashPage } from "@/pages/CrashPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
-import { Placeholder } from "@/pages/Placeholder";
+import { OverviewPage } from "@/pages/OverviewPage";
 
 /** The pages of docs/08 §2, under the basename /dashboard. Every page is reachable by its URL. */
 export const routes: RouteObject[] = [
-  { path: "/sign-in", element: <SignInPage /> },
+  { path: "/sign-in", element: <SignInPage />, errorElement: <CrashPage /> },
   {
     element: <RequireSession />,
+    errorElement: <CrashPage />,
     children: [
-      { index: true, element: <Placeholder title="Overview" milestone="M11e" /> },
-      { path: "apps", element: <AppsPage /> },
-      { path: "apps/:app", element: <AppPage tab="endpoints" /> },
-      { path: "apps/:app/events", element: <AppPage tab="events" /> },
-      { path: "endpoints/:id", element: <EndpointPage /> },
-      { path: "events/:id", element: <EventPage /> },
-      { path: "deliveries/:id", element: <DeliveryPage /> },
-      { path: "*", element: <NotFoundPage /> },
+      {
+        // Pathless: a page that throws shows CrashPage inside the shell, so navigation and sign-out still work.
+        errorElement: <CrashPage />,
+        children: [
+          { index: true, element: <OverviewPage /> },
+          { path: "apps", element: <AppsPage /> },
+          { path: "apps/:app", element: <AppPage tab="endpoints" /> },
+          { path: "apps/:app/events", element: <AppPage tab="events" /> },
+          { path: "endpoints/:id", element: <EndpointPage /> },
+          { path: "events/:id", element: <EventPage /> },
+          { path: "deliveries/:id", element: <DeliveryPage /> },
+          { path: "*", element: <NotFoundPage /> },
+        ],
+      },
     ],
   },
 ];

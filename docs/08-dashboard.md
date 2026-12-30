@@ -36,7 +36,7 @@ pasted into a chat and opens the same view.
 | Page | Route | Shows | Actions | API |
 |---|---|---|---|---|
 | Sign in | `/dashboard/sign-in` | One field for the API key | Sign in | `POST /v1/session` |
-| Overview | `/dashboard` | Last 24 h for the tenant: events, deliveries, success rate, an hourly chart of succeeded vs failed; endpoints failing most; endpoints disabled | — | `GET /v1/stats` |
+| Overview | `/dashboard` | Last 24 h or 7 days (`?hours=168`) for the tenant: success rate, succeeded, failed and skipped attempts, dead deliveries, disabled endpoints; an hourly chart of attempts (succeeded, failed, skipped); endpoints failing most | — | `GET /v1/stats` |
 | Applications | `/dashboard/apps` | All applications, newest first | Create application | `GET`, `POST /v1/apps` |
 | Application | `/dashboard/apps/:app` | Tabs: **Endpoints** (URL, filter, status, 24 h success rate) and **Events** (below) | Add endpoint; send test event | `GET /v1/apps/:app`, `GET /v1/apps/:app/endpoints`, `GET /v1/endpoints/:id/stats` |
 | Add endpoint | dialog | URL, event-type filter (chips), rate limit | Create; then the **signing secret is shown once** with a copy button and a "I've stored it" confirmation | `POST /v1/apps/:app/endpoints` |
@@ -149,7 +149,7 @@ dashboard/
 shows "Hookline is busy, retrying" while TanStack Query retries.
 
 **Security:** the API key is typed once, sent once in the sign-in request, and kept nowhere: not in
-`localStorage`, `sessionStorage`, the URL or logs. The api serves the dashboard with a strict
+`localStorage`, `sessionStorage`, the URL or logs. (`localStorage` holds one thing: the theme choice.) The api serves the dashboard with a strict
 `Content-Security-Policy` (`default-src 'self'`, no inline scripts), `X-Frame-Options: DENY` and
 `Referrer-Policy: same-origin`. Payloads are rendered as text, never as HTML.
 
@@ -170,6 +170,13 @@ shows "Hookline is busy, retrying" while TanStack Query retries.
   api project, Gradle would stop using the settings repositories there. `DashboardConfig` serves the files (hashed
   `assets/` cached for a year, `index.html` `no-cache`, page paths fall back to `index.html`, missing files with an
   extension stay 404; `/` redirects to `/dashboard/`); `DashboardHeadersFilter` adds the headers above.
+- **Overview and finish (M11e):** the overview and the endpoint page share one chart (Recharts; attempts per
+  hour, stacked) and a 24 h / 7 days picker kept in the URL. A page that throws while rendering shows an error page
+  inside the shell (header and sign-out still work), not a blank screen. Dark theme: the `.dark` class on `<html>`
+  remaps Tailwind's palette variables to their mirror shade (50 ↔ 950 … 500 stays), so components keep their
+  ordinary classes and need no `dark:` variants; `scripts/gen-dark-theme.mjs` generates `theme-dark.css` from
+  Tailwind's own values. Chart colours are CSS variables per theme, since SVG attributes can't take classes. The
+  header toggle cycles system → light → dark; the choice is applied before the first render, so there is no flash.
 - **Pages (M11d):** dialogs use the native `<dialog>` element, not Radix: Radix's scroll lock injects a `<style>`
   tag, which the CSP blocks. Short ids show the *last* 8 characters: UUIDv7 ids start with a timestamp, so their
   first 8 are the same for everything created in the same minute. A just-sent event can be `404` for a moment

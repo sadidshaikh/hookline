@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { AppSwitcher } from "./AppSwitcher";
 import { Logo } from "./Logo";
+import { ThemeToggle } from "./ThemeToggle";
 
 const NAV = [
   { to: "/", label: "Overview", end: true },
@@ -40,6 +41,7 @@ export function AppShell({ session }: { session: Session }) {
           </nav>
           <div className="ml-auto flex items-center gap-3">
             <AppSwitcher />
+            <ThemeToggle />
             <span className="text-sm text-slate-600" title="Signed-in tenant">
               {session.tenantName}
             </span>

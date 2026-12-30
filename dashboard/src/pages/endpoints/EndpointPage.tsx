@@ -19,6 +19,9 @@ import { Time } from "@/components/Time";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { percent, shortId } from "@/lib/format";
+import { HourlyChart } from "@/components/HourlyChart";
+import { StatTiles } from "@/components/StatTiles";
+import { useHoursParam, WindowPicker } from "@/pages/OverviewPage";
 import { cn } from "@/lib/utils";
 import { BulkReplayDialog, DeleteEndpointDialog, EditEndpointDialog } from "./EndpointDialogs";
 
@@ -85,7 +88,7 @@ function EndpointView({ endpoint }: { endpoint: Endpoint }) {
         }
       />
       {update.error && <p className="mb-4 text-sm text-red-700">{update.error.message}</p>}
-      <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
+      <div className="space-y-8">
         <Card className="p-5">
           <DetailList
             items={[
@@ -116,35 +119,31 @@ function EndpointView({ endpoint }: { endpoint: Endpoint }) {
   );
 }
 
-/** Last 24 h from the hourly rollup (ADR-012). The hourly chart comes with the overview (M11e). */
+/** Hourly health from the rollup (ADR-012); the window (24 h or 7 days) is in the URL. */
 function Health({ endpointId }: { endpointId: string }) {
-  const stats = useEndpointStats(endpointId);
+  const [hours, setHours] = useHoursParam();
+  const stats = useEndpointStats(endpointId, hours);
   const t = stats.data?.totals;
-  const tiles: [string, string, string?][] = t
-    ? [
-        ["Success rate", percent(t.successRate), "succeeded ÷ (succeeded + failed)"],
-        ["Succeeded", String(t.succeeded)],
-        ["Failed attempts", String(t.failed), "a call was made and did not succeed"],
-        ["Skipped", String(t.skipped), "no call made: circuit open or endpoint disabled"],
-        ["Dead", String(t.dead), "deliveries that gave up"],
-      ]
-    : [];
   return (
-    <Card className="p-5">
-      <h2 className="mb-3 text-sm font-medium text-slate-500">Last 24 hours</h2>
+    <Section title="Health" actions={<WindowPicker hours={hours} onChange={setHours} />}>
       <QueryGate query={stats}>
         {() => (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-            {tiles.map(([label, value, hint]) => (
-              <div key={label} title={hint}>
-                <div className="text-xs text-slate-500">{label}</div>
-                <div className="text-xl font-semibold tabular-nums text-slate-900">{value}</div>
-              </div>
-            ))}
-          </div>
+          <Card className="space-y-5 p-5">
+            <StatTiles
+              className="lg:grid-cols-5"
+              tiles={[
+                { label: "Success rate", value: percent(t!.successRate), hint: "succeeded ÷ (succeeded + failed)" },
+                { label: "Succeeded", value: t!.succeeded.toLocaleString() },
+                { label: "Failed attempts", value: t!.failed.toLocaleString(), hint: "a call was made and did not succeed", tone: t!.failed ? "warn" : undefined },
+                { label: "Skipped", value: t!.skipped.toLocaleString(), hint: "no call made: circuit open or endpoint disabled" },
+                { label: "Dead", value: t!.dead.toLocaleString(), hint: "deliveries that gave up", tone: t!.dead ? "bad" : undefined },
+              ]}
+            />
+            <HourlyChart series={stats.data!.series} />
+          </Card>
         )}
       </QueryGate>
-    </Card>
+    </Section>
   );
 }
 

@@ -1,8 +1,27 @@
 @import "tailwindcss";
+@import "./theme-dark.css";
 
 @theme {
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* Chart colours (HourlyChart), per theme. SVG attributes can't take Tailwind classes, so they read these. */
+:root {
+  --chart-succeeded: oklch(69.6% 0.17 162.48); /* emerald-500 */
+  --chart-failed: oklch(63.7% 0.237 25.331); /* red-500 */
+  --chart-skipped: oklch(70.4% 0.04 256.788); /* slate-400 */
+  --chart-grid: oklch(92.9% 0.013 255.508); /* slate-200 */
+  --chart-axis: oklch(55.4% 0.046 257.417); /* slate-500 */
+  --chart-cursor: oklch(96.8% 0.007 247.896); /* slate-100 */
+}
+.dark {
+  --chart-succeeded: oklch(76.5% 0.177 163.223); /* emerald-400 */
+  --chart-failed: oklch(70.4% 0.191 22.216); /* red-400 */
+  --chart-skipped: oklch(44.6% 0.043 257.281); /* slate-600 */
+  --chart-grid: oklch(27.9% 0.041 260.031); /* slate-800 */
+  --chart-axis: oklch(70.4% 0.04 256.788); /* slate-400 */
+  --chart-cursor: oklch(20.8% 0.042 265.755); /* slate-900 */
 }
 
 body {

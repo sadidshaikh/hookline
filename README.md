@@ -9,6 +9,14 @@ against what the receivers got.
 Java 25 · Spring Boot 4 · Apache Kafka · PostgreSQL · Redis (Lua) · Micrometer, Prometheus, Grafana · k6 ·
 React + TypeScript dashboard
 
+![Demo: the dashboard, a failing endpoint retried and replayed, then a Kafka broker stopped under load with nothing lost](docs/demo/hookline-demo.gif)
+
+95 s: sending an event and watching it delivered; an endpoint returning 503 (retries, then the circuit breaker
+opens); fixing it and replaying the dead deliveries; then 100 events/s to 10,000 endpoints while one of three
+Kafka brokers is stopped and started again, ending in the reconciliation (`LOST: 0`). Recorded on one laptop that
+was running the whole stack and the browser, so the latencies in it are not benchmark numbers.
+[MP4 version](docs/demo/hookline-demo.mp4).
+
 ## What it does
 
 - **Ingest:** `POST /v1/apps/{app}/events` answers `202` once the event is safely in Kafka. An optional

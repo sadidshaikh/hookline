@@ -148,7 +148,7 @@ History is written by the worker a moment after ingest, so a just-sent event can
 ## M10 — Polish (S)
 
 - [x] README: what it is, architecture diagram, how to run, ~~headline numbers~~ laptop numbers for now (headline numbers wait for M9), links to docs
-- [ ] A 2-minute demo GIF or video: load running, broker killed, numbers holding
+- [x] A 2-minute demo GIF or video: load running, broker killed, numbers holding (`docs/demo/`, 95 s: dashboard, retries and circuit, replay, then S2 at 100/s on the 3-broker stack with `kafka-2` stopped and restarted; 12,414 events, 24,831 deliveries, `LOST: 0`; k6 timed out on 283 sends while the broker was down, all stored by the API)
 - [ ] Rewrite the resume bullets using only measured numbers
 
 **Done when:** someone else can clone the repo and reproduce a small S2 from the README.
